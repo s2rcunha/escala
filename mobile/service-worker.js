@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sesci-pwa-v9-filtro-funcao-mobile-20261109';
+const CACHE_NAME = 'sesci-pwa-v13-ordem-exportacao-20261207';
 const APP_SHELL = [
   './',
   './index.html',
