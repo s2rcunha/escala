@@ -499,10 +499,11 @@ body.web-laboratorio #webLabBotao{background:#7f1d1d;color:white}
 </div>
 </div>
 <div class="w-full text-xs text-gray-500 cci-nao-exportar-pdf" id="statusPublicacaoEscala"></div>
-<div class="flex gap-2 cci-nao-exportar-pdf">
+<div class="flex flex-wrap gap-2 cci-nao-exportar-pdf">
 <button class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded text-sm font-semibold" onclick="exportarPDF()">📄 Exportar PDF</button>
 <button class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded text-sm font-semibold" onclick="exportarXLS()">Exportar XLS</button>
 <button class="bg-teal-700 hover:bg-teal-800 text-white px-4 py-2 rounded text-sm font-semibold" onclick="exportarXLS(true)" title="Nome e SARAM em uma única linha para copiar e colar em outras planilhas">Exportar XLS para copiar</button>
+<button type="button" class="bg-gray-700 hover:bg-gray-800 text-white px-4 py-2 rounded text-sm font-semibold" onclick="abrirConfiguracaoOrdemExportacao()" title="Defina a ordem das funções nos arquivos PDF e XLS">⚙ Ordem das funções</button>
 <button class="somente-edicao bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded text-sm font-semibold" id="botaoPublicarEscala" onclick="publicarEscalaAtual()">📢 Publicar escala</button>
 <button class="somente-edicao bg-gray-500 hover:bg-gray-600 text-white px-4 py-2 rounded text-sm font-semibold" onclick="limparEscala()">Limpar</button>
 <button class="somente-edicao bg-red-700 hover:bg-red-800 text-white px-4 py-2 rounded text-sm font-semibold" onclick="excluirEscalaFuncao()">Excluir escala de uma função</button>
@@ -12731,11 +12732,181 @@ const opcoes = militaresOrdenadosTroca
       leitor.readAsText(arquivo);
     }
 
-    // EXPORTAÇÃO PARA PDF
+    // ============================================================
+// ORDEM PERSONALIZADA DAS FUNÇÕES NOS ARQUIVOS EXPORTADOS
+// Preferência local persistente: afeta PDF, XLS e XLS para copiar,
+// sem alterar a ordem da tabela exibida no sistema.
+// ============================================================
+const CHAVE_ORDEM_FUNCOES_EXPORTACAO = 'cci_ordem_funcoes_exportacao_v1';
+let ordemFuncoesExportacaoEmEdicao = [];
+
+function nomeColunaExportacaoNormalizado(valor) {
+  return String(valor || '').replace(/\\s+/g, ' ').trim();
+}
+
+function obterCabecalhoTabelaExportacao(tabela) {
+  if (!tabela) return null;
+  return tabela.querySelector('thead tr') || tabela.querySelector('tr');
+}
+
+function obterFuncoesDaTabelaExportacao(tabela) {
+  const cabecalho = obterCabecalhoTabelaExportacao(tabela);
+  if (!cabecalho) return [];
+  const celulas = Array.from(cabecalho.children).filter(el => /^(TH|TD)$/i.test(el.tagName));
+  return [...new Set(celulas.slice(2).map(el => nomeColunaExportacaoNormalizado(el.textContent)).filter(Boolean))];
+}
+
+function lerOrdemSalvaFuncoesExportacao() {
+  try {
+    const valor = JSON.parse(localStorage.getItem(CHAVE_ORDEM_FUNCOES_EXPORTACAO) || '[]');
+    return Array.isArray(valor) ? valor.map(nomeColunaExportacaoNormalizado).filter(Boolean) : [];
+  } catch (erro) {
+    console.warn('Não foi possível ler a ordem salva das funções para exportação:', erro);
+    return [];
+  }
+}
+
+function obterOrdemFuncoesExportacao(tabela = document.querySelector('#tabelaEscalaPrincipal')) {
+  const atuais = obterFuncoesDaTabelaExportacao(tabela);
+  const salvas = lerOrdemSalvaFuncoesExportacao().filter(nome => atuais.includes(nome));
+  return [...salvas, ...atuais.filter(nome => !salvas.includes(nome))];
+}
+
+function renderizarListaOrdemFuncoesExportacao() {
+  const lista = document.getElementById('listaOrdemFuncoesExportacao');
+  if (!lista) return;
+  lista.replaceChildren();
+
+  if (!ordemFuncoesExportacaoEmEdicao.length) {
+    const aviso = document.createElement('p');
+    aviso.className = 'rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800';
+    aviso.textContent = 'Não há colunas de funções na escala selecionada. Gere ou abra uma escala para configurar a ordem.';
+    lista.appendChild(aviso);
+    return;
+  }
+
+  ordemFuncoesExportacaoEmEdicao.forEach((nome, indice) => {
+    const linha = document.createElement('div');
+    linha.className = 'flex items-center justify-between gap-3 rounded border border-gray-200 bg-white px-3 py-2';
+
+    const texto = document.createElement('div');
+    texto.className = 'min-w-0 flex-1 text-sm font-semibold text-gray-800';
+    texto.textContent = `${indice + 1}. ${nome}`;
+    linha.appendChild(texto);
+
+    const acoes = document.createElement('div');
+    acoes.className = 'flex shrink-0 gap-1';
+    [
+      { delta: -1, rotulo: '↑', titulo: 'Mover para cima', desabilitado: indice === 0 },
+      { delta: 1, rotulo: '↓', titulo: 'Mover para baixo', desabilitado: indice === ordemFuncoesExportacaoEmEdicao.length - 1 }
+    ].forEach(acao => {
+      const botao = document.createElement('button');
+      botao.type = 'button';
+      botao.className = 'min-w-10 rounded border border-gray-300 bg-gray-50 px-3 py-2 text-lg font-bold text-gray-700 hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-30';
+      botao.textContent = acao.rotulo;
+      botao.title = acao.titulo;
+      botao.setAttribute('aria-label', `${acao.titulo}: ${nome}`);
+      botao.disabled = acao.desabilitado;
+      botao.addEventListener('click', () => moverFuncaoOrdemExportacao(indice, acao.delta));
+      acoes.appendChild(botao);
+    });
+    linha.appendChild(acoes);
+    lista.appendChild(linha);
+  });
+}
+
+function abrirConfiguracaoOrdemExportacao() {
+  const tabela = document.querySelector('#tabelaEscalaPrincipal');
+  const funcoes = obterFuncoesDaTabelaExportacao(tabela);
+  if (!funcoes.length) {
+    alert('Abra ou gere uma escala para definir a ordem das funções nas exportações.');
+    return;
+  }
+  ordemFuncoesExportacaoEmEdicao = obterOrdemFuncoesExportacao(tabela);
+  renderizarListaOrdemFuncoesExportacao();
+  const modal = document.getElementById('modalOrdemFuncoesExportacao');
+  if (modal) {
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+  }
+}
+
+function fecharConfiguracaoOrdemExportacao() {
+  const modal = document.getElementById('modalOrdemFuncoesExportacao');
+  if (modal) {
+    modal.classList.add('hidden');
+    modal.classList.remove('flex');
+  }
+}
+
+function moverFuncaoOrdemExportacao(indice, deslocamento) {
+  const destino = indice + deslocamento;
+  if (destino < 0 || destino >= ordemFuncoesExportacaoEmEdicao.length) return;
+  const [item] = ordemFuncoesExportacaoEmEdicao.splice(indice, 1);
+  ordemFuncoesExportacaoEmEdicao.splice(destino, 0, item);
+  renderizarListaOrdemFuncoesExportacao();
+}
+
+function restaurarOrdemOriginalExportacao() {
+  ordemFuncoesExportacaoEmEdicao = obterFuncoesDaTabelaExportacao(document.querySelector('#tabelaEscalaPrincipal'));
+  renderizarListaOrdemFuncoesExportacao();
+}
+
+function salvarOrdemFuncoesExportacao() {
+  try {
+    localStorage.setItem(CHAVE_ORDEM_FUNCOES_EXPORTACAO, JSON.stringify(ordemFuncoesExportacaoEmEdicao));
+    fecharConfiguracaoOrdemExportacao();
+    alert('Ordem das funções salva neste dispositivo. Ela será aplicada nas próximas exportações em PDF e XLS.');
+  } catch (erro) {
+    console.error('Erro ao salvar a ordem das funções:', erro);
+    alert('Não foi possível salvar a preferência neste dispositivo. Verifique o armazenamento do navegador.');
+  }
+}
+
+function aplicarOrdemFuncoesNaTabelaExportada(tabela) {
+  if (!tabela) return;
+  const cabecalho = obterCabecalhoTabelaExportacao(tabela);
+  if (!cabecalho) return;
+  const celulasCabecalho = Array.from(cabecalho.children).filter(el => /^(TH|TD)$/i.test(el.tagName));
+  if (celulasCabecalho.length <= 2) return;
+
+  const indicesPorFuncao = new Map();
+  celulasCabecalho.slice(2).forEach((celula, posicao) => {
+    const nome = nomeColunaExportacaoNormalizado(celula.textContent);
+    if (!nome) return;
+    if (!indicesPorFuncao.has(nome)) indicesPorFuncao.set(nome, []);
+    indicesPorFuncao.get(nome).push(posicao + 2);
+  });
+
+  const ordemPreferida = obterOrdemFuncoesExportacao(document.querySelector('#tabelaEscalaPrincipal'));
+  const indicesOrdenados = [0, 1];
+  ordemPreferida.forEach(nome => {
+    (indicesPorFuncao.get(nome) || []).forEach(indice => {
+      if (!indicesOrdenados.includes(indice)) indicesOrdenados.push(indice);
+    });
+  });
+  for (let indice = 2; indice < celulasCabecalho.length; indice++) {
+    if (!indicesOrdenados.includes(indice)) indicesOrdenados.push(indice);
+  }
+
+  // Reorganiza somente a cópia exportada; a tabela original permanece inalterada.
+  Array.from(tabela.querySelectorAll('tr')).forEach(linha => {
+    const celulas = Array.from(linha.children).filter(el => /^(TH|TD)$/i.test(el.tagName));
+    // Linhas informativas com colspan não representam colunas de funções.
+    if (celulas.length !== celulasCabecalho.length || celulas.some(el => Number(el.colSpan || 1) !== 1)) return;
+    indicesOrdenados.forEach(indice => {
+      const celula = celulas[indice];
+      if (celula) linha.appendChild(celula);
+    });
+  });
+}
+
+// EXPORTAÇÃO PARA PDF
 
 async function exportarPDF() {
       const elemento = document.getElementById('areaEscalaPDF');
       const copia = elemento.cloneNode(true);
+      aplicarOrdemFuncoesNaTabelaExportada(copia.querySelector('#tabelaEscalaPrincipal') || copia.querySelector('table'));
       copia.classList.add('pdf-exportacao');
       copia.style.padding = '0';
       copia.style.borderRadius = '0';
@@ -12795,6 +12966,7 @@ async function exportarPDF() {
     function exportarXLS(formatoParaCopiar = false) {
       const elemento = document.getElementById('areaEscalaPDF');
       const copia = elemento.cloneNode(true);
+      aplicarOrdemFuncoesNaTabelaExportada(copia.querySelector('#tabelaEscalaPrincipal') || copia.querySelector('table'));
       // Remove elementos exclusivos da interface antes de montar o arquivo XLS.
       // querySelectorAll() retorna NodeList; a remoção precisa ser feita elemento a elemento.
       copia.querySelectorAll('.legenda-substituicao, .cci-nao-exportar-pdf, .cci-escala-scrollbar-sticky')
@@ -12976,5 +13148,28 @@ async function exportarPDF() {
   </div>
 </div>
 <div id="webLabVisualizador" role="dialog" aria-modal="true" aria-label="Visualização pública simulada"><header><strong>🧪 LABORATÓRIO — Visualização pública SIMULADA (somente nesta sessão)</strong><button type="button" onclick="webLabFecharVisualizador()">Fechar ✕</button></header><iframe id="webLabIframe" title="Prévia local da escala pública" sandbox="allow-scripts allow-same-origin allow-downloads allow-modals"></iframe></div>
+
+<div id="modalOrdemFuncoesExportacao" class="fixed inset-0 z-[210000] hidden items-center justify-center bg-black/55 p-3" role="dialog" aria-modal="true" aria-labelledby="tituloModalOrdemExportacao">
+  <div class="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-lg bg-white p-4 shadow-2xl md:p-5">
+    <div class="mb-3 flex items-start justify-between gap-3">
+      <div>
+        <h3 id="tituloModalOrdemExportacao" class="text-lg font-bold text-gray-900">Ordem das funções nos arquivos exportados</h3>
+        <p class="mt-1 text-sm text-gray-600">Use as setas para definir quais funções aparecerão primeiro no PDF e nos dois formatos XLS.</p>
+      </div>
+      <button type="button" class="rounded px-2 py-1 text-xl text-gray-500 hover:bg-gray-100" onclick="fecharConfiguracaoOrdemExportacao()" aria-label="Fechar">×</button>
+    </div>
+    <div class="mb-3 rounded border border-blue-200 bg-blue-50 p-3 text-xs leading-relaxed text-blue-900">
+      As colunas <strong>Dia</strong> e <strong>Sem.</strong> permanecem no início. A ordem escolhida abaixo vale somente para os arquivos exportados; não altera a escala exibida no sistema nem a ordem usada na geração. A preferência fica salva neste navegador para as próximas exportações.
+    </div>
+    <div id="listaOrdemFuncoesExportacao" class="space-y-2"></div>
+    <div class="mt-5 flex flex-wrap justify-between gap-2 border-t border-gray-200 pt-3">
+      <button type="button" class="rounded border border-gray-300 bg-gray-50 px-3 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-100" onclick="restaurarOrdemOriginalExportacao()">Restaurar ordem da escala</button>
+      <div class="flex flex-wrap gap-2">
+        <button type="button" class="rounded bg-gray-500 px-4 py-2 text-sm font-semibold text-white hover:bg-gray-600" onclick="fecharConfiguracaoOrdemExportacao()">Cancelar</button>
+        <button type="button" class="rounded bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800" onclick="salvarOrdemFuncoesExportacao()">Salvar ordem</button>
+      </div>
+    </div>
+  </div>
+</div>
 </body>
 </html>
