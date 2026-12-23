@@ -145,6 +145,12 @@ button:focus-visible{outline:3px solid #f59e0b;outline-offset:2px}
       const n = fortes + fraca;
       if (n > melhor) { melhor = n; lista = [m]; } else if (n && n === melhor) lista.push(m);
     }
+    // "Silva" com SILVA e SILVA LIMA no cadastro: vale o nome de guerra completo, se o posto não disser outra coisa.
+    if (lista.length > 1) {
+      const pedacos = m => norm(m.nome).split(/[^a-z0-9]+/).filter(Boolean), posto = [...palavras].filter(p => POSTOS.has(p) && lista.some(m => pedacos(m).includes(p)));
+      const completos = lista.filter(m => pedacos(m).filter(p => p.length > 1 && !POSTOS.has(p)).every(p => palavras.has(p)) && posto.every(p => pedacos(m).includes(p)));
+      if (completos.length) return completos;
+    }
     return lista;
   }
   const vagasDoDia = (mes, dia) => Object.entries(escalaDe(mes)?.dados?.[dia] || {}).filter(([, id]) => id);
@@ -307,14 +313,21 @@ button:focus-visible{outline:3px solid #f59e0b;outline-offset:2px}
     aplicarLastrosManuaisResumo(c, funcao);
     return id => obterTotaisQuadrinhoLastro(c[id]);
   }
-  // Situação de cada militar da função para uma vaga, pelo motor de troca manual do SESCI.
+  // Candidatos a uma vaga, na MESMA ordem da lista de troca da tela "Visualizar Escala":
+  // prioridade gravada pelo gerador (ordemTrocaManual), reagrupada pela gravidade da ressalva.
   function candidatos(mes, dia, chave) {
     return comEscala(mes, e => {
-      const atual = e.dados?.[dia]?.[chave];
-      return obterMilitaresParaEscala(obterFuncaoDaChave(chave)).filter(m => !mesmo(m.id, atual)).map(m => {
-        const c = classificarCandidatoTrocaManual(dia, chave, m.id);
-        return { m, motivos: c.violacoes, nivel: c.impeditivoAbsoluto ? 'impedido' : c.violacaoFolga ? 'confirmar' : c.violacoes.length ? 'reduzido' : 'apto' };
-      });
+      const [a, b] = mes.split('-').map(Number), f = obterFuncaoDaChave(chave), atual = e.dados?.[dia]?.[chave];
+      const vizinho = n => { const s = iso(new Date(a, b - 1, dia + n)); return new Set(Object.values((s.slice(0, 7) === mes ? e : obterEscalasHistoricas().find(x => x.mesAno === s.slice(0, 7)))?.dados?.[Number(s.slice(8))] || {}).filter(Boolean).map(String)); };
+      const antes = vizinho(-1), depois = vizinho(1), livre = funcaoEmElaboracaoManual(f);
+      const base = [...new Set([...(e.ordemTrocaManual?.[dia]?.[chave] || []), ...obterMilitaresParaEscala(f).map(m => m.id)].map(String))]
+        .map(id => estado.militares.find(m => mesmo(m.id, id) && m.funcao === f && m.ativo !== false)).filter(m => m && !mesmo(m.id, atual));
+      return base.map((m, ordem) => {
+        const c = classificarCandidatoTrocaManual(dia, chave, m.id), tem = t => c.violacoes.some(v => v.toLowerCase().includes(t));
+        const colado = !livre && (antes.has(String(m.id)) || depois.has(String(m.id))), verm = tem('vermelho seguido'), red = tem('descanso reduzido');
+        const grupo = tem('ficaria na 24') || tem('dobraria servi') ? 4 : c.violacaoFolga && !red && !verm ? 3 : red ? 2 : verm ? 1 : 0;
+        return { m, ordem, grupo, verm: verm ? 1 : 0, motivos: c.violacoes, nivel: c.impeditivoAbsoluto ? 'impedido' : colado ? 'colado' : c.violacaoFolga ? 'confirmar' : c.violacoes.length ? 'reduzido' : 'apto' };
+      }).sort((x, y) => x.grupo - y.grupo || x.verm - y.verm || x.ordem - y.ordem);
     });
   }
 
@@ -327,16 +340,15 @@ button:focus-visible{outline:3px solid #f59e0b;outline-offset:2px}
     else if (funcao) vagas = vagas.filter(([k]) => obterFuncaoDaChave(k) === funcao);
     else return opcoes(`Quem vai sair em ${br(data)}?`, vagas.filter(([, id]) => id).map(([k, id]) => [`${nomeDe(id)} (${k})`, () => ocupar(() => substituir(estado.militares.find(x => mesmo(x.id, id)), '', data))]));
     if (!vagas.length) return naoEstaNoDia(m, data);
-    const [ano, me] = mes.split('-').map(Number);
+    const eu = m && ehUsuario(m);
     for (const [chave, id] of vagas) {
-      const f = obterFuncaoDaChave(chave), cor = comEscala(mes, x => obterCorDiaEscala(x, new Date(ano, me - 1, dia), dia)), q = acumulados(f, mes);
-      const lista = candidatos(mes, dia, chave).map(c => ({ ...c, q: q(c.m.id).porCor[cor]?.total ?? 0 })).sort((a, b) => a.q - b.q);
-      const linha = c => `${c.m.nome}: ${plural(c.q, 'serviço', 'serviços')} ${corDe(cor, c.q)}${c.motivos.length ? `; ${c.motivos.join('; ')}` : ''}`;
-      const de = n => lista.filter(c => c.nivel === n).map(linha);
-      cartao(`${id ? `Para substituir ${nomeDe(id)}` : 'Para a vaga vazia'} em ${brDia(data)}, ${chave}:`, [
-        ['Aptos', de('apto')], ['Aptos com descanso reduzido', de('reduzido')], ['Só com a sua confirmação de exceção', de('confirmar')],
-        ['Impedidos', lista.filter(c => c.nivel === 'impedido').map(c => `${c.m.nome}: ${c.motivos.join('; ')}`)],
-        ['', lista.length ? [`Em ordem de menos serviços ${corDe(cor)} acumulados (quadrinhos + lastro) até ${mesBR(mes)}. A troca é feita na tela da escala.`] : ['Não há outro militar ativo nessa função.']]
+      const lista = candidatos(mes, dia, chave), sugeridos = lista.filter(c => !['impedido', 'colado'].includes(c.nivel)), fora = lista.filter(c => ['impedido', 'colado'].includes(c.nivel));
+      const aviso = c => c.motivos.length ? c.motivos.join('; ') : 'sem impedimento', p = sugeridos[0], lugar = id ? (eu ? 'no seu lugar' : `no lugar de ${nomeDe(id)}`) : 'na vaga vazia';
+      const situacao = !p ? '' : p.nivel === 'apto' ? ' Não há impedimento.' : p.nivel === 'reduzido' ? ` Atenção: ${aviso(p)}.` : ` Mas é uma exceção, que o escalante precisa confirmar: ${aviso(p)}.`;
+      cartao(p ? `O próximo ${lugar} em ${brDia(data)}, em ${chave}, seria ${p.m.nome}.${situacao}` : `O SESCI não tem ninguém para sugerir ${lugar} em ${brDia(data)}, em ${chave}.`, [
+        ['Depois dele, na ordem', sugeridos.slice(1).map(c => `${c.m.nome}: ${aviso(c)}`)],
+        ['Não podem ou não são sugeridos', fora.map(c => `${c.m.nome}: ${semFuturos(c.motivos).join('; ') || aviso(c)}`)],
+        ['', lista.length ? ['É a mesma ordem da lista de troca do SESCI, com a escala como está agora. Quem decide é o escalante.'] : ['Não há outro militar ativo nessa função.']]
       ], [verEscala(mes)]);
     }
   }
@@ -526,16 +538,35 @@ button:focus-visible{outline:3px solid #f59e0b;outline-offset:2px}
     for (let d = dataDe(inicio.slice(0, 7) + '-01'); iso(d) <= fim && faltam.length < 12; d.setMonth(d.getMonth() + 1)) { const k = iso(d).slice(0, 7); if (!escalaDe(k)?.dados) faltam.push(mesBR(k)); }
     const total = semNinguem.length + ressalva.length + ok.length;
     cartao(`Se ${m.nome} sair de ${br(inicio)} a ${br(fim)}, ${total ? `${total === 1 ? 'fica 1 serviço' : `ficam ${total} serviços`} para cobrir:` : 'nenhum serviço já gerado fica descoberto.'}`, [
-      ['Sem ninguém para cobrir', semNinguem], ['Só com descanso reduzido ou exceção', ressalva], ['Com substituto apto', ok],
+      ['Sem ninguém sugerido pelo SESCI', semNinguem], ['Só com descanso reduzido ou exceção', ressalva], ['Com substituto apto', ok],
       ['', [...(total > 1 ? ['Cada dia foi analisado sozinho: cobrir um pode tirar o mesmo militar de outro.'] : []), ...(faltam.length ? [`Ainda sem escala gerada: ${faltam.join(', ')}.`] : []), 'É só uma simulação, nada foi alterado.']]
     ]);
   }
 
   // Recebe o que a IA entendeu e executa. Nada aqui grava.
+  const soNumero = v => String(v ?? '').replace(/\D/g, '').replace(/^0+/, '');
+  const ehUsuario = m => !!soNumero(usuarioLogado?.saram) && soNumero(m.saram) === soNumero(usuarioLogado.saram);
+  // Sem o dia: oferece os próximos serviços do militar.
+  function escolherDia(m, seguir) {
+    const l = mesesComEscala().flatMap(mes => diasDo(mes, m.id).map(d => `${mes}-${dois(d)}`)).filter(d => d >= hojeISO()).slice(0, 8);
+    return opcoes(l.length ? `De qual serviço de ${m.nome}?` : `${m.nome} não tem serviço marcado de hoje em diante.`, l.map(d => [brDia(d), () => ocupar(() => seguir(d))]));
+  }
+  // "Quem seria puxado no meu lugar dia 20?": reconhecida aqui, sem depender da IA.
+  function entenderTroca(texto) {
+    const t = norm(texto);
+    if (/\bcomo (faco|posso|que|mudo|troco|vejo)\b/.test(t) || !/\b(quem|qual)\b/.test(t)) return null;
+    if ((t.match(/\b\d{1,2}\/\d{1,2}\b/g) || []).length > 1 || /\bdias? \d{1,2} (a|ate) /.test(t)) return null; // período: é simulação
+    const lugar = /\b(no|em|pro|para o|ao) (meu |seu |nosso )?lugar\b|\bsubstitu\w*|\b(me|o|a) cobr\w+|\bcobr\w+ (o|a|eu|me|meu)\b|\bse (eu|o|a)\b.*\b(sai\w*|falt\w+|nao (for|puder|tir\w+)|troc\w+)\b/.test(t);
+    if (!lugar || /\b(foi|foram) (puxad|trocad|substituid|escalad)/.test(t)) return null;
+    const achados = acharMilitares(t), d = lerData(t), eu = !achados.length && /\b(eu|me|meu|mim|minha)\b/.test(t);
+    if (!achados.length && !eu) return null;
+    return { nome: eu ? 'eu' : achados.length === 1 ? achados[0].nome : '', achados, data: d.dia === null ? '' : `${d.mes}-${dois(d.dia)}` };
+  }
   function escolherMilitar(nome, seguir) {
-    if (/^(eu|mim|meu|me)$/.test(norm(nome).trim())) {
-      const eu = estado.militares.find(m => usuarioLogado?.saram && mesmo(m.saram, usuarioLogado.saram));
-      return eu ? seguir(eu) : opcoes('Seu SARAM não está no cadastro de militares. Escreva o nome de quem você quer consultar.', []);
+    if (/^(eu|mim|meu|me|minha|comigo)$/.test(norm(nome).trim())) {
+      const porNome = usuarioLogado?.nome ? acharMilitares(`o ${norm(usuarioLogado.nome)}`) : [];
+      const eu = estado.militares.find(ehUsuario) || (porNome.length === 1 ? porNome[0] : null);
+      return eu ? seguir(eu) : opcoes('Não encontrei você no cadastro de militares pelo SARAM nem pelo nome do login. Repita a pergunta com o nome no lugar de "eu".', []);
     }
     const l = nome ? acharMilitares(`o ${norm(nome)}`) : [];
     if (l.length === 1) return seguir(l[0]);
@@ -546,7 +577,7 @@ button:focus-visible{outline:3px solid #f59e0b;outline-offset:2px}
     const cor = a.cor ? (obterCoresServico().find(c => norm(c.id) === norm(a.cor) || norm(c.nome) === norm(a.cor)) || {}).id || '' : '';
     const comDia = seguir => ini ? seguir(ini) : opcoes('De qual dia? Escreva a data na pergunta, como 20/01.', []);
     switch (a.acao) {
-      case 'substituir': return comDia(d => a.militar ? escolherMilitar(a.militar, m => substituir(m, '', d)) : substituir(null, f, d));
+      case 'substituir': return a.militar ? escolherMilitar(a.militar, m => ini ? substituir(m, '', ini) : escolherDia(m, d => substituir(m, '', d))) : comDia(d => substituir(null, f, d));
       case 'explicar': return escolherMilitar(a.militar, m => responderEscala({ militares: [m], mes, dia: ini ? Number(ini.slice(8)) : null }));
       case 'conferir': return conferir(mes);
       case 'proximo': return escolherMilitar(a.militar || 'eu', proximos);
@@ -567,6 +598,16 @@ button:focus-visible{outline:3px solid #f59e0b;outline-offset:2px}
     const minha = rodada;
     $('ajudaSugestoes')?.remove();
     balao('user', texto); campo.value = '';
+    const troca = entenderTroca(texto);
+    if (troca) {
+      if (troca.achados.length > 1 && troca.data) {
+        const doDia = troca.achados.filter(m => diasDo(troca.data.slice(0, 7), m.id).includes(Number(troca.data.slice(8))));
+        if (doDia.length === 1) troca.achados = doDia;
+      }
+      const seguir = m => troca.data ? substituir(m, '', troca.data) : escolherDia(m, d => substituir(m, '', d));
+      ultimo = null; anotar(texto, `substituir${troca.nome ? `, militar ${troca.nome}` : ''}${troca.data ? `, dia ${troca.data}` : ''}`);
+      return ocupar(() => troca.achados.length > 1 ? opcoes('Encontrei mais de um militar com esse nome. Qual deles?', troca.achados.slice(0, 8).map(m => [`${m.nome} (${m.funcao})`, () => ocupar(() => seguir(m))])) : troca.achados.length ? seguir(troca.achados[0]) : escolherMilitar('eu', seguir));
+    }
     const escala = entenderEscala(texto);
     if (escala) {
       const [m] = escala.militares;
