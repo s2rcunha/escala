@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sesci-pwa-v20-assistente-proximo-20261223';
+const CACHE_NAME = 'sesci-pwa-v21-assistente-quadrinhos-20261223';
 const APP_SHELL = [
   './',
   './index.html',
