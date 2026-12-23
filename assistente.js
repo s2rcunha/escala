@@ -1,0 +1,626 @@
+// Assistente do SESCI: ajuda de uso, justificativas e consultas à escala. Para remover: apague este arquivo e a linha que o carrega no index.html.
+// Usa do app: tokenSessao, estado, podeEditarSistema, abrirSubpaginaCCI, obterRegrasEfetivasFuncao. Não grava nada.
+(() => {
+  'use strict';
+  const URL_PUBLICADA = 'https://sesci-assistente.ccibaco.workers.dev';
+  const URL_IA = location.hostname === 'localhost' && location.port === '8100' ? 'http://localhost:8787' : URL_PUBLICADA;
+  const norm = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const el = (tag, attrs = {}, texto = '') => { const e = document.createElement(tag); Object.assign(e, attrs); if (texto) e.textContent = texto; return e; };
+
+  // Shadow DOM: isola os estilos e evita o spinner automático que o app aplica a todo botão da página.
+  const hospedeiro = el('div', { id: 'ajudaSesci' }), raiz = hospedeiro.attachShadow({ mode: 'open' });
+  document.body.append(hospedeiro);
+  raiz.append(el('style', { textContent: `
+*{box-sizing:border-box}
+:host{font-family:system-ui,'Segoe UI',Roboto,Arial,sans-serif}
+#ajudaPainel{position:fixed;right:12px;top:calc(var(--cci-top,48px) + 8px);z-index:1350;width:min(400px,calc(100vw - 24px));height:min(600px,calc(100dvh - var(--cci-top,48px) - 24px));display:flex;flex-direction:column;background:#fff;color:#1f2937;border:1px solid #cbd5e1;border-radius:14px;box-shadow:0 16px 44px rgba(15,23,42,.35);overflow:hidden}
+#ajudaPainel[hidden]{display:none}
+#ajudaPainel header{display:flex;align-items:center;justify-content:space-between;padding:8px 8px 8px 16px;background:#1e3a8a;color:#fff}
+#ajudaPainel header h2{margin:0;font-size:16px;font-weight:700}
+#ajudaPainel header button{width:44px;height:44px;border:0;background:transparent;color:#fff;font-size:22px;cursor:pointer}
+#ajudaConversa{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:12px;display:flex;flex-direction:column;gap:10px;background:#f8fafc}
+.ajuda-msg{max-width:90%;padding:10px 13px;border-radius:12px;font-size:15px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.ajuda-msg.assistant{align-self:flex-start;background:#fff;border:1px solid #dbe2ea}
+.ajuda-msg.user{align-self:flex-end;background:#1d4ed8;color:#fff}
+.ajuda-msg.erro{align-self:flex-start;background:#fef2f2;border:1px solid #fca5a5;color:#991b1b}
+.ajuda-regra{margin-top:10px;padding:9px 11px;border-radius:8px;background:#eff6ff;color:#1e3a8a;font-size:14px}
+.ajuda-ir,.ajuda-sug button{min-height:44px;padding:8px 14px;border-radius:9px;border:1px solid #1d4ed8;background:#fff;color:#1d4ed8;font:inherit;font-size:14px;font-weight:600;cursor:pointer;text-align:left}
+.ajuda-ir{display:block;margin-top:10px}
+.ajuda-secao{margin-top:10px;white-space:normal}
+.ajuda-secao strong{display:block;font-size:14px;color:#1e3a8a}
+.ajuda-secao ul{margin:4px 0 0;padding-left:18px;font-size:14px;line-height:1.45}
+.ajuda-secao li{margin-bottom:3px}
+.ajuda-mais{min-height:40px;padding:4px 0;border:0;background:none;color:#1d4ed8;font:inherit;font-size:14px;font-weight:600;text-decoration:underline;cursor:pointer}
+.ajuda-texto{display:block;width:100%;margin-top:10px;padding:10px;border:1px solid #94a3b8;border-radius:8px;font:inherit;font-size:16px;line-height:1.4;color:#1f2937;background:#fff;resize:vertical}
+.ajuda-sug{display:flex;flex-direction:column;align-items:flex-start;gap:8px}
+.ajuda-sug button{font-weight:500}
+#ajudaForm{display:flex;gap:8px;padding:10px 10px 6px;border-top:1px solid #e2e8f0}
+#ajudaForm input{flex:1;min-width:0;height:46px;padding:0 12px;border:1px solid #94a3b8;border-radius:9px;font:inherit;font-size:16px;color:#1f2937;background:#fff}
+#ajudaForm button{height:46px;padding:0 16px;border:0;border-radius:9px;background:#1d4ed8;color:#fff;font:inherit;font-weight:700;cursor:pointer}
+#ajudaForm button:disabled{opacity:.55;cursor:default}
+#ajudaPainel small{padding:0 12px 10px;font-size:12px;line-height:1.4;color:#475569}
+#ajudaPainel button:focus-visible{outline:3px solid #f59e0b;outline-offset:2px}
+@media(max-width:600px){#ajudaPainel{right:8px;left:8px;top:56px;bottom:calc(8px + env(safe-area-inset-bottom,0px));width:auto;height:auto}}
+@media print{#ajudaPainel{display:none!important}}` }));
+
+  // Botão na barra superior, antes do nome do usuário. O canto inferior direito é do aviso de escala não publicada.
+  const lugar = el('div', { id: 'ajudaSesciBotao' }), raizBotao = lugar.attachShadow({ mode: 'open' });
+  raizBotao.append(el('style', { textContent: `
+:host{flex:none}
+button{min-height:36px;padding:0 14px;border:1px solid #ffffff66;border-radius:6px;background:#fff;color:#1e3a5f;font:700 13px/1 system-ui,'Segoe UI',Roboto,Arial,sans-serif;white-space:nowrap;cursor:pointer}
+button:hover{background:#e2ecf7}
+button:focus-visible{outline:3px solid #f59e0b;outline-offset:2px}
+.curto{display:none}
+@media(max-width:767px){button{min-height:40px;padding:0 12px}.longo{display:none}.curto{display:inline}}
+@media print{button{display:none}}` }));
+  const abrir = el('button', { id: 'ajudaAbrir', type: 'button', title: 'Tire dúvidas e consulte a escala' });
+  abrir.setAttribute('aria-expanded', 'false');
+  abrir.append(el('span', { className: 'longo' }, 'Assistente'), el('span', { className: 'curto' }, 'Ajuda'));
+  raizBotao.append(abrir);
+  const areaUsuario = document.querySelector('.cci-user');
+  areaUsuario.style.cssText += ';display:flex;align-items:center;gap:12px';
+  areaUsuario.prepend(lugar);
+  const painel = el('section', { id: 'ajudaPainel', hidden: true });
+  painel.setAttribute('role', 'dialog'); painel.setAttribute('aria-label', 'Ajuda do SESCI');
+  painel.innerHTML = `<header><h2>Assistente do SESCI</h2><button type="button" id="ajudaFechar" aria-label="Fechar a ajuda">×</button></header>
+<div id="ajudaConversa" role="log" aria-live="polite"></div>
+<form id="ajudaForm"><input id="ajudaPergunta" maxlength="400" autocomplete="off" placeholder="Digite sua pergunta" aria-label="Sua dúvida" required><button id="ajudaEnviar">Enviar</button></form>
+<small>A IA pode errar: confira antes de decidir. Perguntas e justificativas explicadas são enviadas a ela, sem o SARAM.</small>`;
+  raiz.append(painel);
+  const $ = id => raiz.getElementById(id), conversa = $('ajudaConversa'), campo = $('ajudaPergunta'), enviar = $('ajudaEnviar');
+  let mensagens = [], rodada = 0;
+
+  // A lista de telas sai do próprio menu: tela nova no menu já aparece aqui.
+  function lerTelas() {
+    const rotulo = b => (b?.querySelector('.cci-nav-label')?.textContent || [...(b?.querySelectorAll('span') || [])].map(s => s.textContent.trim()).find(t => t.length > 2) || b?.textContent || '').trim();
+    return [...document.querySelectorAll('.cci-submenu-btn[data-aba][data-subpagina]')].map(b => {
+      const partes = [rotulo(b.closest('.cci-nav-group')?.querySelector('.cci-nav-parent'))];
+      const n2 = b.closest('.cci-submenu-nivel2');
+      if (n2) partes.push(rotulo(document.querySelector(`.cci-submenu-parent[data-submenu-pai="${n2.dataset.submenuNivel2}"]`)));
+      partes.push(rotulo(b));
+      const restrita = !!(b.closest('.somente-administrador') && obterPerfilAtual() !== 'administrador') || !!(b.closest('.somente-edicao') && !podeEditarSistema());
+      // O destino real está no onclick; em "Tipos de Missão" o data-subpagina é diferente dele.
+      const destino = /abrirSubpaginaCCI\('(\w+)','(\w+)'\)/.exec(b.getAttribute('onclick') || '');
+      return { id: destino ? `${destino[1]}/${destino[2]}` : `${b.dataset.aba}/${b.dataset.subpagina}`, caminho: partes.filter(Boolean).join(' > '), descricao: b.dataset.cciDescricao || '', restrita };
+    });
+  }
+
+  // O SARAM não ajuda na resposta: números de 6 ou mais dígitos não são enviados.
+  const semSaram = texto => texto.replace(/\s*\((?:SARAM:\s*)?\d{6,}\)/gi, '').replace(/\d{6,}/g, '[número]');
+
+  function funcaoCitada(texto) {
+    const base = x => norm(x).split(/[^a-z0-9]+/).filter(Boolean).map(p => p.replace(/s$/, '')).join(' '), t = ` ${base(texto)} `;
+    return [...estado.funcoes].sort((a, b) => b.length - a.length).find(f => t.includes(` ${base(f)} `)) || null;
+  }
+  // Lida no aparelho; não é enviada à IA.
+  function regraAtual(funcao) {
+    const r = obterRegrasEfetivasFuncao(funcao), d = r.descanso, q = d.reduzido, corrida = r.distribuicao === 'corrida';
+    return `Regra atual de ${funcao}: escala ${corrida ? 'corrida' : 'por quadrinhos'}; ${d.folgasAntes} folga(s) antes e ${d.folgasDepois} depois; descanso reduzido ${q.permitido ? `permitido (mínimo ${q.folgasAntes} antes e ${q.folgasDepois} depois)` : 'não permitido'}${corrida ? '' : `; vermelhos consecutivos ${r.vermelho.permitirConsecutivos ? 'permitidos' : 'não permitidos'}`}.`;
+  }
+  function irPara(tela, funcao) {
+    const [aba, sub] = tela.split('/');
+    abrirSubpaginaCCI(aba, sub);
+    fechar();
+    const d = funcao && tela === 'vagas/regras' ? [...document.querySelectorAll('details[data-regra-detalhe]')].find(x => x.dataset.regraDetalhe === encodeURIComponent(funcao)) : null;
+    if (d) { d.open = true; d.scrollIntoView({ block: 'center' }); } else window.scrollTo({ top: 0 });
+  }
+
+  // ---------- "Por que fulano está escalado no dia tal?" ----------
+  // O app acha a vaga e a justificativa gravada; a IA só reescreve em linguagem simples.
+  const MESES = ['janeiro', 'fevereiro', 'marco', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+  const POSTOS = new Set('sgt sargento cb cabo sd soldado ten tenente cap capitao maj major cel coronel sub so suboficial asp aspirante aluno'.split(' '));
+  const dois = n => String(n).padStart(2, '0');
+  const mesBR = m => `${m.slice(5)}/${m.slice(0, 4)}`;
+  let ultimo = null; // último militar e dia perguntados, para "e no dia 20?" e "e o Silva?"
+
+  function lerData(t) {
+    const base = /^\d{4}-\d{2}$/.test(document.getElementById('mesAnoEscala')?.value || '') ? document.getElementById('mesAnoEscala').value : `${new Date().getFullYear()}-${dois(new Date().getMonth() + 1)}`;
+    const rel = /\b(depois de amanha|amanha|anteontem|ontem|hoje)\b/.exec(t);
+    if (rel) { const d = new Date(); d.setDate(d.getDate() + { hoje: 0, amanha: 1, 'depois de amanha': 2, ontem: -1, anteontem: -2 }[rel[1]]); return { mes: `${d.getFullYear()}-${dois(d.getMonth() + 1)}`, dia: d.getDate() }; }
+    let dia = null, mes = null, ano = null, m;
+    if ((m = /\b(\d{1,2})\/(\d{1,2})(?:\/(\d{4}|\d{2}))?\b/.exec(t))) { dia = +m[1]; mes = +m[2]; ano = m[3] ? (m[3].length === 2 ? 2000 + +m[3] : +m[3]) : null; }
+    else {
+      if ((m = /\bdias?\s+(\d{1,2})\b/.exec(t)) || (m = /\b(\d{1,2})\s+de\s+[a-z]/.exec(t))) dia = +m[1];
+      if ((m = new RegExp(`\\b(${MESES.join('|')})\\b(?:\\s+(?:de\\s+)?(\\d{4}))?`).exec(t))) { mes = MESES.indexOf(m[1]) + 1; ano = m[2] ? +m[2] : null; }
+    }
+    if (dia !== null && (dia < 1 || dia > 31)) dia = null;
+    if (mes === null) return { mes: base, dia, mesDito: false };
+    if (mes < 1 || mes > 12) return { mes: base, dia, mesDito: false };
+    if (ano === null) { // sem ano: usa o mais próximo do mês aberto que tenha escala
+      const [ab, mb] = base.split('-').map(Number), dist = a => Math.abs((a - ab) * 12 + mes - mb);
+      const anos = [ab - 1, ab, ab + 1].sort((x, y) => dist(x) - dist(y));
+      ano = anos.find(a => estado.escalas?.[`${a}-${dois(mes)}`]?.dados) ?? anos[0];
+    }
+    return { mes: `${ano}-${dois(mes)}`, dia, mesDito: true };
+  }
+  function acharMilitares(t) {
+    const palavras = new Set(t.replace(/[^a-z0-9]+/g, ' ').split(' '));
+    const fracas = new Set([...estado.funcoes.flatMap(f => norm(f).split(/[^a-z]+/)), ...MESES, 'dia', 'dias', 'escala', 'servico']);
+    let melhor = 0, lista = [];
+    for (const m of estado.militares || []) {
+      const partes = norm(m.nome).split(/[^a-z0-9]+/).filter(p => p.length > 1 && !POSTOS.has(p) && !['de', 'da', 'do', 'dos', 'das'].includes(p));
+      const fortes = partes.filter(p => palavras.has(p) && !fracas.has(p)).length;
+      // "Dias", "Marco"... só contam junto de outra parte do nome ou depois de artigo/posto.
+      const fraca = partes.filter(p => fracas.has(p) && new RegExp(`\\b(?:o|a|ao|do|da|sgt|cb|sd|ten|cap|[123]s|s[123])\\s+${p}\\b`).test(t)).length;
+      const n = fortes + fraca;
+      if (n > melhor) { melhor = n; lista = [m]; } else if (n && n === melhor) lista.push(m);
+    }
+    return lista;
+  }
+  const vagasDoDia = (mes, dia) => Object.entries(escalaDe(mes)?.dados?.[dia] || {}).filter(([, id]) => id);
+  const diasDo = (mes, id) => Object.keys(escalaDe(mes)?.dados || {}).filter(d => vagasDoDia(mes, d).some(([, x]) => String(x) === String(id))).map(Number).sort((a, b) => a - b);
+
+  // Devolve null quando a pergunta não é sobre a escala de alguém (segue para o "Como faço?").
+  function entenderEscala(texto) {
+    const t = norm(texto), motivo = /\b(por ?que|porque|pq|motivo|razao|justificativa|explica\w*)\b/.test(t), servico = /\b(escalad\w+|escalaram|servico|puxad\w+|puxaram|colocad\w+|colocaram|caiu|pegou)\b/.test(t);
+    const continua = ultimo && /^e\b/.test(t) && !/\bcomo\b/.test(t);
+    if (/\bcomo (faco|posso|eu|que|mudo|troco|vejo|cadastro)\b/.test(t)) return null;
+    const achados = acharMilitares(t), data = lerData(t);
+    if (!continua && !(motivo && (achados.length ? servico || data.dia !== null : /\b(escalad\w+|escalaram|puxad\w+)\b/.test(t)))) return null;
+    if (continua && !achados.length && data.dia === null) return null;
+    let militares = achados, { mes, dia } = data;
+    if (continua) {
+      if (!achados.length) militares = [ultimo.militar];
+      if (!data.mesDito && !/hoje|amanha|ontem/.test(t)) mes = ultimo.mes;
+      if (dia === null) dia = ultimo.dia;
+    }
+    return { militares, mes, dia };
+  }
+  function opcoes(texto, itens) {
+    const b = balao('assistant', texto), s = el('div', { className: 'ajuda-sug' });
+    s.style.marginTop = '10px';
+    for (const [rotulo, acao] of itens) { const x = el('button', { type: 'button' }, rotulo); x.onclick = () => { if (!enviar.disabled) acao(); }; s.append(x); }
+    if (itens.length) b.append(s);
+    conversa.scrollTop = conversa.scrollHeight;
+  }
+  function abrirVaga(mes, dia, chave) {
+    abrirSubpaginaCCI('gerador', 'visualizacao');
+    definirMesAnoEscala(mes); atualizarMesAnoEscala();
+    fechar(false);
+    mostrarJustificativa(dia, encodeURIComponent(chave));
+  }
+  // Se houve troca manual, vale o último registro dela: o texto automático é do militar anterior.
+  function fatosDaVaga(mes, dia, chave, militar) {
+    const e = escalaDe(mes), tudo = String(e.justificativas?.[dia]?.[chave] || '').trim();
+    const blocos = tudo.split(/\n\n(?=ALTERAÇÃO MANUAL:|OBSERVAÇÃO:)/), k = blocos.findLastIndex(b => b.startsWith('ALTERAÇÃO MANUAL:'));
+    const texto = semSaram((k >= 0 ? blocos.slice(k) : blocos).join('\n\n')).split('\n').filter(l => !/^(Cor aplicada|Legenda da cor|Data e hora|---)/.test(l)).join('\n').trim();
+    return { tem: !!texto, texto, envio: `Militar escalado: ${semSaram(militar.nome)}\nData: ${dois(dia)}/${mesBR(mes)}\nVaga: ${chave}\nRegistro do sistema:\n${texto}`.slice(0, 3500) };
+  }
+  async function responderEscala({ militares, mes, dia }) {
+    const e = escalaDe(mes);
+    if (!e?.dados) return opcoes(`Não há escala gerada para ${mesBR(mes)}.`, []);
+    const quando = dia === null ? '' : `${dois(dia)}/${mesBR(mes)}`;
+    if (!militares.length) {
+      const v = dia === null ? [] : vagasDoDia(mes, dia);
+      if (dia === null) return opcoes('De qual militar e dia? Exemplo: "Por que o Silva está escalado no dia 15?"', []);
+      return opcoes(v.length ? `De quem você quer saber em ${quando}?` : `Ninguém está escalado em ${quando}.`,
+        v.map(([chave, id]) => { const m = estado.militares.find(x => String(x.id) === String(id)); return m && [`${m.nome} (${chave})`, () => ocupar(() => explicar(m, mes, dia))]; }).filter(Boolean));
+    }
+    if (militares.length > 1) {
+      const doDia = dia === null ? [] : militares.filter(m => vagasDoDia(mes, dia).some(([, id]) => String(id) === String(m.id)));
+      if (doDia.length === 1) militares = doDia;
+      else return opcoes('Encontrei mais de um militar com esse nome. Qual deles?', (doDia.length ? doDia : militares).slice(0, 8).map(m => [`${m.nome} (${m.funcao})`, () => ocupar(() => responderEscala({ militares: [m], mes, dia }))]));
+    }
+    const m = militares[0], dias = diasDo(mes, m.id);
+    if (dia === null) return opcoes(dias.length ? `${m.nome} está escalado nestes dias de ${mesBR(mes)}. Qual deles?` : `${m.nome} não está escalado em ${mesBR(mes)}.`, dias.map(d => [`Dia ${d}`, () => ocupar(() => explicar(m, mes, d))]));
+    if (!dias.includes(dia)) { ultimo = { militar: m, mes, dia }; return naoEscalado(m, `${mes}-${dois(dia)}`); }
+    return explicar(m, mes, dia);
+  }
+  async function explicar(m, mes, dia) {
+    ultimo = { militar: m, mes, dia };
+    const minha = rodada;
+    for (const [chave] of vagasDoDia(mes, dia).filter(([, id]) => String(id) === String(m.id))) {
+      const f = fatosDaVaga(mes, dia, chave, m);
+      let texto = `${m.nome} está em ${chave} no dia ${dois(dia)}/${mesBR(mes)}, mas essa vaga não tem justificativa gravada.`;
+      if (f.tem) {
+        const espera = balao('assistant', 'Lendo a justificativa...');
+        try { texto = (await chamar({ modo: 'explicar', fatos: f.envio })).resposta; }
+        catch (e) { console.error('Ajuda:', e.message); texto = `Não consegui resumir agora. Este é o registro do sistema:\n\n${f.texto}`; }
+        if (minha !== rodada) return;
+        espera.remove();
+      }
+      const b = balao('assistant', texto);
+      if (f.tem) { const ir = el('button', { type: 'button', className: 'ajuda-ir' }, 'Ver justificativa completa'); ir.onclick = () => abrirVaga(mes, dia, chave); b.append(ir); }
+      b.scrollIntoView({ block: 'nearest' });
+    }
+  }
+  async function chamar(corpo) {
+    const r = await fetch(URL_IA, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: tokenSessao, ...corpo }), signal: AbortSignal.timeout ? AbortSignal.timeout(60000) : undefined });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !(d.resposta || d.acao)) throw Object.assign(new Error(d.erro || 'A ajuda não respondeu. Tente novamente.'), { conhecido: true });
+    return d;
+  }
+  async function ocupar(acao) {
+    const minha = rodada; enviar.disabled = true;
+    try { await acao(); } catch (e) { console.error('Ajuda:', e); if (minha === rodada) balao('erro', 'Não consegui consultar a escala. Tente novamente.'); }
+    finally { if (minha === rodada) enviar.disabled = false; }
+  }
+
+  function balao(classe, texto) {
+    const d = el('div', { className: 'ajuda-msg ' + classe }, texto);
+    conversa.append(d); conversa.scrollTop = conversa.scrollHeight; return d;
+  }
+  function iniciar() {
+    mensagens = []; ultimo = null; rodada++; conversa.textContent = ''; campo.value = ''; enviar.disabled = false;
+    const edita = podeEditarSistema();
+    balao('assistant', `Pergunte com suas palavras. Exemplos:\n${(edita ? ['Quem pode substituir o Silva no dia 20?', 'Por que o Silva não foi escalado dia 15?', 'Silva de férias de 10/01 a 25/01', 'Se o Silva sair de 10/01 a 25/01, quem cobre?', 'Quem tem menos vermelhos?', 'Como mudo a regra de descanso?'] : ['Por que o Silva está escalado dia 15?', 'Quando é meu próximo serviço?', 'Quem tem menos vermelhos?', 'Como exporto a escala em PDF?']).map(x => '• ' + x).join('\n')}\n\nEu consulto e explico. Quem altera é você.`);
+    const s = el('div', { className: 'ajuda-sug', id: 'ajudaSugestoes' });
+    const atalhos = [['Meu próximo serviço', () => executar({ acao: 'proximo' })], ['Quem está de serviço hoje', () => equipe(hojeISO())],
+      ...(edita ? [['Conferir o mês antes de publicar', () => conferir(mesAberto())], ['Texto para o WhatsApp', () => whatsapp('', null)], ['O que mudou na escala do mês', () => mudancas(mesAberto())]] : [])];
+    for (const [t, acao] of atalhos) { const b = el('button', { type: 'button' }, t); b.onclick = () => { if (enviar.disabled) return; s.remove(); balao('user', t); ocupar(acao); }; s.append(b); }
+    conversa.append(s);
+  }
+  // ---------- Consultas: o app calcula com as regras do SESCI; a IA só entende a pergunta ----------
+  const LINK_PUBLICO = 'https://s2rcunha.github.io/escala/visualizar.html';
+  const SEMANA = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
+  const mesmo = (a, b) => String(a) === String(b);
+  const mesAberto = () => { const v = document.getElementById('mesAnoEscala')?.value || ''; return /^\d{4}-\d{2}$/.test(v) ? v : hojeISO().slice(0, 7); };
+  const iso = d => `${d.getFullYear()}-${dois(d.getMonth() + 1)}-${dois(d.getDate())}`;
+  const hojeISO = () => iso(new Date());
+  const dataDe = s => { const [a, m, d] = s.split('-').map(Number); return new Date(a, m - 1, d); };
+  const br = s => `${s.slice(8)}/${s.slice(5, 7)}/${s.slice(0, 4)}`;
+  const brDia = s => `${br(s)} (${SEMANA[dataDe(s).getDay()]})`;
+  const nomeDe = id => (estado.militares.find(m => mesmo(m.id, id)) || {}).nome || 'Militar não cadastrado';
+  const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
+  // O mês aberto vive em estado.escala; os outros, em estado.escalas.
+  const escalaDe = mes => estado.escala?.mesAno === mes && estado.escala.dados ? estado.escala : estado.escalas?.[mes];
+  // As funções do SESCI analisam sempre estado.escala: troca a referência só durante o cálculo e devolve.
+  function comEscala(mes, calculo) {
+    const anterior = estado.escala;
+    estado.escala = escalaDe(mes);
+    try { return calculo(estado.escala); } finally { estado.escala = anterior; }
+  }
+  const mesesComEscala = () => Object.keys(estado.escalas || {}).filter(m => /^\d{4}-\d{2}$/.test(m) && escalaDe(m)?.dados).sort();
+  const nomeCor = id => (obterCorServicoPorId(id) || {}).nome || id;
+  const corDe = (id, n = 2) => { const c = nomeCor(id).toLowerCase(); return n !== 1 && /[aeo]$/.test(c) ? c + 's' : c; };
+  const semFuturos = l => l.filter(v => !v.includes('serviço futuro mantido'));
+  const maiuscula = s => s.charAt(0).toUpperCase() + s.slice(1);
+
+  // Lista de seções dentro do balão: [título, [linhas]]
+  function cartao(titulo, secoes, botoes = []) {
+    const b = balao('assistant', titulo);
+    for (const [t, linhas] of secoes) {
+      if (!linhas.length) continue;
+      const s = el('div', { className: 'ajuda-secao' });
+      if (t) s.append(el('strong', {}, t));
+      const ul = el('ul');
+      linhas.slice(0, 12).forEach(l => ul.append(el('li', {}, l)));
+      s.append(ul);
+      if (linhas.length > 12) {
+        const mais = el('button', { type: 'button', className: 'ajuda-mais' }, `Mostrar mais ${linhas.length - 12}`);
+        mais.onclick = () => { linhas.slice(12).forEach(l => ul.append(el('li', {}, l))); mais.remove(); };
+        s.append(mais);
+      }
+      b.append(s);
+    }
+    for (const [rotulo, acao] of botoes) { const x = el('button', { type: 'button', className: 'ajuda-ir' }, rotulo); x.onclick = acao; b.append(x); }
+    conversa.scrollTop = Math.max(0, b.offsetTop - conversa.offsetTop - 8);
+    return b;
+  }
+  const verEscala = mes => ['Abrir a escala', () => { abrirSubpaginaCCI('gerador', 'visualizacao'); definirMesAnoEscala(mes); atualizarMesAnoEscala(); fechar(false); }];
+  const soEditor = () => { if (podeEditarSistema()) return false; opcoes('Essa consulta é para Editor ou Administrador.', []); return true; };
+
+  // Serviços (Q), lastros (L) e total por cor até o mês, com a mesma conta de "Quadrinhos e Totais".
+  function acumulados(funcao, ateMes) {
+    const c = Object.fromEntries(estado.militares.map(m => [m.id, criarContagemQuadrinhoLastro()]));
+    obterEscalasHistoricas().filter(e => e.mesAno <= ateMes).forEach(e => obterContagemSeparadaEscala(e, c, funcao));
+    aplicarLastrosManuaisResumo(c, funcao);
+    return id => obterTotaisQuadrinhoLastro(c[id]);
+  }
+  // Situação de cada militar da função para uma vaga, pelo motor de troca manual do SESCI.
+  function candidatos(mes, dia, chave) {
+    return comEscala(mes, e => {
+      const atual = e.dados?.[dia]?.[chave];
+      return obterMilitaresParaEscala(obterFuncaoDaChave(chave)).filter(m => !mesmo(m.id, atual)).map(m => {
+        const c = classificarCandidatoTrocaManual(dia, chave, m.id);
+        return { m, motivos: c.violacoes, nivel: c.impeditivoAbsoluto ? 'impedido' : c.violacaoFolga ? 'confirmar' : c.violacoes.length ? 'reduzido' : 'apto' };
+      });
+    });
+  }
+
+  // 1. Quem pode substituir
+  function substituir(m, funcao, data) {
+    const mes = data.slice(0, 7), dia = Number(data.slice(8)), e = escalaDe(mes);
+    if (!e?.dados) return opcoes(`Não há escala gerada para ${mesBR(mes)}.`, []);
+    let vagas = Object.entries(e.dados[dia] || {});
+    if (m) vagas = vagas.filter(([, id]) => mesmo(id, m.id));
+    else if (funcao) vagas = vagas.filter(([k]) => obterFuncaoDaChave(k) === funcao);
+    else return opcoes(`Quem vai sair em ${br(data)}?`, vagas.filter(([, id]) => id).map(([k, id]) => [`${nomeDe(id)} (${k})`, () => ocupar(() => substituir(estado.militares.find(x => mesmo(x.id, id)), '', data))]));
+    if (!vagas.length) return naoEstaNoDia(m, data);
+    const [ano, me] = mes.split('-').map(Number);
+    for (const [chave, id] of vagas) {
+      const f = obterFuncaoDaChave(chave), cor = comEscala(mes, x => obterCorDiaEscala(x, new Date(ano, me - 1, dia), dia)), q = acumulados(f, mes);
+      const lista = candidatos(mes, dia, chave).map(c => ({ ...c, q: q(c.m.id).porCor[cor]?.total ?? 0 })).sort((a, b) => a.q - b.q);
+      const linha = c => `${c.m.nome}: ${plural(c.q, 'serviço', 'serviços')} ${corDe(cor, c.q)}${c.motivos.length ? `; ${c.motivos.join('; ')}` : ''}`;
+      const de = n => lista.filter(c => c.nivel === n).map(linha);
+      cartao(`${id ? `Para substituir ${nomeDe(id)}` : 'Para a vaga vazia'} em ${brDia(data)}, ${chave}:`, [
+        ['Aptos', de('apto')], ['Aptos com descanso reduzido', de('reduzido')], ['Só com a sua confirmação de exceção', de('confirmar')],
+        ['Impedidos', lista.filter(c => c.nivel === 'impedido').map(c => `${c.m.nome}: ${c.motivos.join('; ')}`)],
+        ['', lista.length ? [`Em ordem de menos serviços ${corDe(cor)} acumulados (quadrinhos + lastro) até ${mesBR(mes)}. A troca é feita na tela da escala.`] : ['Não há outro militar ativo nessa função.']]
+      ], [verEscala(mes)]);
+    }
+  }
+  function naoEstaNoDia(m, data) {
+    const mes = data.slice(0, 7), dias = diasDo(mes, m.id);
+    return opcoes(`${m.nome} não está escalado em ${br(data)}. ${dias.length ? `Em ${mesBR(mes)}, ele está nos dias ${dias.join(', ')}.` : `Ele não tem serviço em ${mesBR(mes)}.`}`, []);
+  }
+
+  // 2. Por que não foi escalado
+  function naoEscalado(m, data) {
+    const mes = data.slice(0, 7), dia = Number(data.slice(8)), e = escalaDe(mes);
+    if (!e?.dados) return opcoes(`Não há escala gerada para ${mesBR(mes)}.`, []);
+    const vagas = Object.entries(e.dados[dia] || {}).filter(([k]) => obterFuncaoDaChave(k) === m.funcao);
+    if (!vagas.length) return opcoes(`A função ${m.funcao} não tem escala em ${br(data)}.`, []);
+    const [ano, me] = mes.split('-').map(Number);
+    for (const [chave, id] of vagas) {
+      const reg = String(e.justificativas?.[dia]?.[chave] || ''), mudou = reg.includes('ALTERAÇÃO MANUAL:');
+      const alvo = `${m.nome} (${m.saram})`, noRegistro = reg.split('\n').filter(l => l.includes(alvo)).map(l => l.startsWith(alvo + ':') ? l.slice(alvo.length + 1).trim() : semSaram(l));
+      const c = m.ativo === false ? null : candidatos(mes, dia, chave).find(x => mesmo(x.m.id, m.id));
+      const agora = !c ? [m.ativo === false ? 'Está inativo no cadastro.' : 'Sem dados para conferir.'] : semFuturos(c.motivos).length ? semFuturos(c.motivos).map(maiuscula) : ['Nenhum impedimento.'];
+      const cor = comEscala(mes, x => obterCorDiaEscala(x, new Date(ano, me - 1, dia), dia));
+      // Conta só serviços tirados antes do dia, na mesma cor e função.
+      const antes = x => obterEscalasHistoricas().filter(s => s.mesAno <= mes).reduce((n, s0) => { const s = s0.mesAno === mes ? e : s0, [a, b] = s.mesAno.split('-').map(Number);
+        return n + Object.entries(s.dados).filter(([d]) => s.mesAno < mes || Number(d) < dia).reduce((k, [d, v]) => k + (Object.entries(v || {}).some(([ch, i]) => mesmo(i, x) && obterFuncaoDaChave(ch) === m.funcao) && obterCorDiaEscala(s, new Date(a, b - 1, Number(d)), Number(d)) === cor ? 1 : 0), 0); }, 0);
+      cartao(`${m.nome} não está escalado em ${brDia(data)}. ${id ? `Em ${chave} está ${nomeDe(id)}.` : `${chave} está vazia.`}`, [
+        ['No registro da geração', noRegistro.length ? noRegistro : ['O nome dele não aparece entre os que estavam na vez.']],
+        ['Com a escala como está hoje, ele teria', agora],
+        [`Serviços ${corDe(cor)} tirados antes desse dia`, id ? [`${m.nome}: ${antes(m.id)}`, `${nomeDe(id)}: ${antes(id)}`] : [`${m.nome}: ${antes(m.id)}`]],
+        ['', [`${mudou ? 'Essa vaga teve alteração manual. ' : ''}Lastro e ordem da fila também entram na escolha.`]]
+      ], reg ? [['Ver justificativa completa', () => abrirVaga(mes, dia, chave)]] : []);
+    }
+  }
+
+  // 3. Conferência antes de publicar
+  function conferir(mes) {
+    if (soEditor()) return;
+    const e = escalaDe(mes);
+    if (!e?.dados) return opcoes(`Não há escala gerada para ${mesBR(mes)}.`, []);
+    const est = obterEstruturaDaEscala(e), [ano, me] = mes.split('-').map(Number), ultimoDia = new Date(ano, me, 0).getDate();
+    const semEscala = [], vazias = {}, graves = [], excecoes = [], reduzidos = [], manuais = [], carga = {};
+    const ativas = est.funcoes.filter(f => {
+      if (!Number(est.vagas[f] ?? 1)) return false;
+      const tem = Object.values(e.dados).some(v => Object.entries(v || {}).some(([k, id]) => id && obterFuncaoDaChave(k) === f));
+      if (!tem) semEscala.push(f); return tem;
+    });
+    comEscala(mes, () => {
+      for (let d = 1; d <= ultimoDia; d++) for (const f of ativas) for (let n = 1; n <= Number(est.vagas[f] ?? 1); n++) {
+        const k = `${f} #${n}`, id = e.dados[d]?.[k];
+        if (!id) { (vazias[k] ||= []).push(d); continue; }
+        (carga[f] ||= {})[id] = (carga[f][id] || 0) + 1;
+        // Descanso entre dois serviços do mesmo mês aparece só no segundo dia, para não repetir.
+        const v = semFuturos(classificarCandidatoTrocaManual(d, k, id).violacoes).filter(x => !(/(depois|já reservado|antes do próximo bloco)/.test(x) && x.includes(`/${mesBR(mes)}`)));
+        if (!v.length) continue;
+        const destino = v.some(x => /indispon|duas vezes|outra função|não encontrado/.test(x)) ? graves : v.every(x => x.includes('descanso reduzido')) ? reduzidos : excecoes;
+        destino.push(`Dia ${d}, ${nomeDe(id)}: ${v.join('; ')}`);
+      }
+    });
+    for (const x of trocasDoMes(mes)) manuais.push(x.linha);
+    const nVazias = Object.values(vazias).reduce((n, l) => n + l.length, 0);
+    const distribuicao = Object.entries(carga).map(([f, c]) => {
+      const n = obterMilitaresParaEscala(f).map(m => [m.nome, c[m.id] || 0]), max = Math.max(...n.map(x => x[1])), min = Math.min(...n.map(x => x[1]));
+      const quem = v => { const q = n.filter(x => x[1] === v).map(x => x[0]); return q.length > 3 ? `${q.length} militares` : q.join(', '); };
+      return !n.length ? `${f}: sem militar ativo` : max === min ? `${f}: todos com ${max}` : `${f}: de ${min} (${quem(min)}) a ${max} (${quem(max)})`;
+    });
+    const situacao = !e.publicadaEm ? 'ainda não publicada' : e.alteradaAposPublicacaoEm ? 'alterada depois de publicada, aguardando republicação' : 'publicada';
+    cartao(`Conferência de ${mesBR(mes)} (${situacao}):`, [
+      ['Resumo', [plural(nVazias, 'vaga vazia', 'vagas vazias'), `${plural(graves.length, 'serviço', 'serviços')} com impedimento, ${excecoes.length} em exceção e ${reduzidos.length} com descanso reduzido`, plural(manuais.length, 'alteração manual', 'alterações manuais')]],
+      ['Funções sem escala no mês', semEscala], ['Vagas vazias', Object.entries(vazias).map(([k, l]) => `${k}: ${l.length === 1 ? 'dia' : 'dias'} ${l.join(', ')}`)], ['Impedimentos', graves], ['Exceções às regras', excecoes], ['Descanso reduzido', reduzidos], ['Alterações manuais', manuais],
+      ['Serviços no mês por função', distribuicao],
+      ['', ['Conferido com as regras e indisponibilidades cadastradas hoje.']]
+    ], [verEscala(mes)]);
+  }
+
+  // 4. Consultas rápidas
+  function proximos(m) {
+    const hoje = hojeISO(), l = [];
+    for (const mes of mesesComEscala().filter(x => x >= hoje.slice(0, 7))) for (const d of diasDo(mes, m.id)) {
+      const s = `${mes}-${dois(d)}`; if (s >= hoje) l.push(`${s === hoje ? 'Hoje, ' : ''}${brDia(s)}: ${vagasDoDia(mes, d).filter(([, id]) => mesmo(id, m.id)).map(([k]) => k).join(', ')}`);
+    }
+    const fim = mesesComEscala().at(-1);
+    cartao(l.length ? `Próximos serviços de ${m.nome}:` : `${m.nome} não tem serviço marcado de hoje em diante${fim ? `, na escala gerada até ${mesBR(fim)}` : ''}.`, [['', l.slice(0, 6)]]);
+  }
+  function equipe(data) {
+    const v = vagasDoDia(data.slice(0, 7), Number(data.slice(8)));
+    if (!escalaDe(data.slice(0, 7))?.dados) return opcoes(`Não há escala gerada para ${mesBR(data.slice(0, 7))}.`, []);
+    cartao(v.length ? `De serviço em ${brDia(data)}:` : `Ninguém está escalado em ${br(data)}.`, [['', v.map(([k, id]) => `${k}: ${nomeDe(id)}`)]], v.length && podeEditarSistema() ? [['Texto para o WhatsApp', () => textoEquipe(data)]] : []);
+  }
+  function ranking(funcao, cor, ordem) {
+    if (!funcao) return opcoes('De qual função?', estado.funcoes.map(f => [f, () => ocupar(() => ranking(f, cor, ordem))]));
+    const mes = mesAberto(), q = acumulados(funcao, mes), valor = t => cor ? t.porCor[cor]?.total ?? 0 : t.totalGeral;
+    const l = obterMilitaresParaEscala(funcao).map(m => ({ m, t: q(m.id) })).sort((a, b) => (valor(a.t) - valor(b.t)) * (ordem === 'mais' ? -1 : 1));
+    const det = t => { const x = cor ? t.porCor[cor] || { quadrinhos: 0, lastros: 0 } : Object.values(t.porCor).reduce((s, y) => ({ quadrinhos: s.quadrinhos + y.quadrinhos, lastros: s.lastros + y.lastros }), { quadrinhos: 0, lastros: 0 }); return x.lastros ? ` (${x.quadrinhos} + ${plural(x.lastros, 'lastro', 'lastros')})` : ''; };
+    cartao(l.length ? `${funcao}, ${cor ? `serviços ${corDe(cor)}` : 'total de serviços'} acumulados até ${mesBR(mes)}, de quem tem ${ordem === 'mais' ? 'mais para menos' : 'menos para mais'}:` : `Não há militar ativo em ${funcao}.`, [['', l.map(x => `${x.m.nome}: ${valor(x.t)}${det(x.t)}`)]], [['Abrir Quadrinhos e Totais', () => irPara('gerador/quadrinhos')]]);
+  }
+
+  // 5. Indisponibilidade por frase: só preenche o formulário; quem registra é o escalante.
+  function indisponibilidade(m, inicio, fim, motivo) {
+    if (soEditor()) return;
+    if (!inicio) return opcoes(`Qual é o período de ${m.nome}? Exemplo: "${m.nome} de férias de 10/01 a 25/01".`, []);
+    fim = fim || inicio;
+    if (fim < inicio) return opcoes('A data final ficou antes da inicial. Escreva o período de novo, com o ano.', []);
+    const alvo = labNormalizarNomeTipo(motivo), tipo = alvo ? labUnificarTiposPadrao(labConfig().tipos).find(t => labNormalizarNomeTipo(t.nome) === alvo) : null;
+    const dias = servicosNoPeriodo(m, inicio, fim).map(x => `${brDia(x.data)}: ${x.chave}`), passado = inicio < hojeISO();
+    cartao(`${m.nome}, de ${br(inicio)} a ${br(fim)}${motivo ? `, motivo: ${motivo}` : ''}.`, [
+      ['Já está escalado nesse período', dias],
+      ['', [passado ? 'O SESCI não aceita indisponibilidade com data que já passou.' : `Vou só preencher o formulário. Confira${tipo ? '' : ', escolha o tipo'} e toque em Registrar.`]]
+    ], passado ? [] : [['Preencher o formulário', () => {
+      abrirSubpaginaCCI('indisponibilidades', 'periodo');
+      const g = id => document.getElementById(id);
+      renderizarFuncoesIndisponibilidade(); g('indispFuncao').value = m.funcao; renderizarMilitaresIndisponibilidade(); g('indispMilitar').value = m.id;
+      labAtualizarCamposIndisp(); if (tipo) { g('labTipoIndisp').value = tipo.id; labAtualizarCamposIndisp(); }
+      g('indispInicio').value = inicio; atualizarLimitesDatasIndisponibilidade(); g('indispFim').value = fim; g('indispMotivo').value = motivo || '';
+      fechar(false); g('formIndisponibilidade').scrollIntoView({ block: 'center' });
+    }]]);
+  }
+  function servicosNoPeriodo(m, inicio, fim) {
+    const l = [];
+    for (const mes of mesesComEscala()) for (const d of diasDo(mes, m.id)) { const data = `${mes}-${dois(d)}`; if (data >= inicio && data <= fim) for (const [chave, id] of vagasDoDia(mes, d)) if (mesmo(id, m.id)) l.push({ data, mes, dia: d, chave }); }
+    return l;
+  }
+
+  // 6. Texto para o WhatsApp: o escalante revisa e envia.
+  function texto(titulo, conteudo) {
+    const b = balao('assistant', titulo), t = el('textarea', { className: 'ajuda-texto', value: conteudo, rows: Math.min(10, conteudo.split('\n').length + 2) });
+    t.setAttribute('aria-label', 'Texto para revisar');
+    const copiar = el('button', { type: 'button', className: 'ajuda-ir' }, 'Copiar texto');
+    copiar.onclick = async () => { try { await navigator.clipboard.writeText(t.value); } catch { t.select(); document.execCommand('copy'); } copiar.textContent = 'Copiado'; setTimeout(() => { copiar.textContent = 'Copiar texto'; }, 2000); };
+    const zap = el('button', { type: 'button', className: 'ajuda-ir' }, 'Abrir no WhatsApp');
+    zap.onclick = () => { const n = window.open('https://wa.me/?text=' + encodeURIComponent(t.value), '_blank'); if (n) n.opener = null; };
+    b.append(t, copiar, zap); conversa.scrollTop = conversa.scrollHeight;
+  }
+  const textoEquipe = data => texto('Revise antes de enviar:', `*Equipe de serviço, ${brDia(data)}*\n${vagasDoDia(data.slice(0, 7), Number(data.slice(8))).map(([k, id]) => `${k.replace(/ #1$/, '')}: ${nomeDe(id)}`).join('\n')}`);
+  function textoPublicada(mes) {
+    const e = escalaDe(mes);
+    if (!e?.publicadaEm) return opcoes(`A escala de ${mesBR(mes)} ainda não foi publicada. Publique antes de avisar.`, []);
+    if (e.alteradaAposPublicacaoEm) return opcoes(`A escala de ${mesBR(mes)} mudou depois de publicada. Publique de novo antes de avisar.`, []);
+    texto('Revise antes de enviar:', `*Escala de serviço de ${mesBR(mes)} publicada*\nConsulte em: ${LINK_PUBLICO}`);
+  }
+  const textoTroca = x => texto('Revise antes de enviar:', `*Alteração na escala de serviço*\nData: ${brDia(x.data)}\nFunção: ${x.chave.replace(/ #1$/, '')}\nSai: ${x.sai}\nEntra: ${x.entra}`);
+  function whatsapp(data, m) {
+    if (soEditor()) return;
+    const mes = data ? data.slice(0, 7) : mesAberto();
+    const trocas = trocasDoMes(mes).filter(x => (!data || x.data === data) && (!m || mesmo(x.idAtual, m.id) || x.sai === m.nome)).reverse().slice(0, 6);
+    opcoes('Qual aviso você quer?', [[`Escala de ${mesBR(mes)} publicada`, () => textoPublicada(mes)], ...[data || hojeISO()].filter(d => vagasDoDia(d.slice(0, 7), Number(d.slice(8))).length).map(d => [`Equipe de ${br(d)}`, () => textoEquipe(d)]),
+      ...trocas.map(x => [`Troca de ${br(x.data)}: entra ${x.entra}`, () => textoTroca(x)])]);
+  }
+
+  // 7. O que mudou no mês e por quem
+  function trocasDoMes(mes) {
+    const e = escalaDe(mes), l = [], tipos = { troca: 'troca', puxado: 'puxado', outros: 'outra alteração', elaboracao_manual: 'preenchimento manual' };
+    for (const [d, v] of Object.entries(e?.alteracoesManuais || {})) for (const [chave, a] of Object.entries(v || {})) {
+      const bloco = String(e.justificativas?.[d]?.[chave] || '').split('ALTERAÇÃO MANUAL:').at(-1), campo = r => semSaram((r.exec(bloco) || [])[1] || '').replace(/\.$/, '').trim();
+      if (a?.tipo === 'elaboracao_manual' && /Elaboração manual inicial/.test(bloco)) continue; // montagem normal da escala manual
+      const idAtual = e.dados?.[d]?.[chave], sai = campo(/Militar original\/substituído: (.*)/) || 'não registrado', por = campo(/Responsável pela alteração: (.*)/), entra = idAtual ? nomeDe(idAtual) : 'vaga vazia';
+      l.push({ data: `${mes}-${dois(d)}`, chave, idAtual, sai, entra, quando: a?.dataHora || '', linha: `Dia ${d}, ${chave}: sai ${sai}, entra ${entra} (${tipos[a?.tipo] || a?.tipo || 'alteração'}${por ? `, por ${por}` : ''})` });
+    }
+    return l.sort((a, b) => a.quando.localeCompare(b.quando));
+  }
+  async function mudancas(mes) {
+    if (soEditor()) return;
+    const t = trocasDoMes(mes); let sistema = [], nota = [];
+    if (obterPerfilAtual() === 'administrador') {
+      const espera = balao('assistant', 'Consultando a auditoria...'), minha = rodada;
+      try {
+        const r = (await executarAppsScript('listarAuditoria', tokenSessao, 100))?.registros || [], c = {};
+        r.filter(x => x.acao !== 'login_sucesso' && iso(new Date(x.dataHora)).startsWith(mes)).forEach(x => { const k = `${x.usuario?.nome || 'Usuário'}: ${formatarAcaoAuditoria(x.acao)}`; c[k] = (c[k] || 0) + 1; });
+        sistema = Object.entries(c).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} (${plural(n, 'vez', 'vezes')})`);
+        nota = ['A auditoria traz os 100 registros mais recentes, pela data em que a ação foi feita.'];
+      } catch (e) { console.error('Ajuda:', e); nota = ['Não consegui ler a auditoria do sistema agora.']; }
+      if (minha !== rodada) return; espera.remove();
+    }
+    cartao(t.length ? `Alterações manuais na escala de ${mesBR(mes)}:` : `Não há alteração manual registrada na escala de ${mesBR(mes)}.`, [['', t.map(x => x.linha)], [`Ações no sistema em ${mesBR(mes)}`, sistema], ['', nota]]);
+  }
+
+  // 8. Simulação de saída
+  function simular(m, inicio, fim) {
+    if (soEditor()) return;
+    if (!inicio) return opcoes(`Em qual período ${m.nome} sairia? Exemplo: "se ${m.nome} sair de 10/01 a 25/01".`, []);
+    fim = fim || inicio;
+    if (fim < inicio) return opcoes('A data final ficou antes da inicial. Escreva o período de novo, com o ano.', []);
+    const semNinguem = [], ressalva = [], ok = [], faltam = [];
+    for (const x of servicosNoPeriodo(m, inicio, fim)) {
+      const c = candidatos(x.mes, x.dia, x.chave), n = k => c.filter(y => k.includes(y.nivel)).map(y => y.m.nome), aptos = n(['apto']), com = n(['reduzido', 'confirmar']), l = `${brDia(x.data)}, ${x.chave}`;
+      if (aptos.length) ok.push(`${l}: ${plural(aptos.length, 'apto', 'aptos')} (${aptos.slice(0, 4).join(', ')}${aptos.length > 4 ? '...' : ''})`);
+      else if (com.length) ressalva.push(`${l}: ${com.slice(0, 4).join(', ')}${com.length > 4 ? '...' : ''}`); else semNinguem.push(l);
+    }
+    for (let d = dataDe(inicio.slice(0, 7) + '-01'); iso(d) <= fim && faltam.length < 12; d.setMonth(d.getMonth() + 1)) { const k = iso(d).slice(0, 7); if (!escalaDe(k)?.dados) faltam.push(mesBR(k)); }
+    const total = semNinguem.length + ressalva.length + ok.length;
+    cartao(`Se ${m.nome} sair de ${br(inicio)} a ${br(fim)}, ${total ? `${total === 1 ? 'fica 1 serviço' : `ficam ${total} serviços`} para cobrir:` : 'nenhum serviço já gerado fica descoberto.'}`, [
+      ['Sem ninguém para cobrir', semNinguem], ['Só com descanso reduzido ou exceção', ressalva], ['Com substituto apto', ok],
+      ['', [...(total > 1 ? ['Cada dia foi analisado sozinho: cobrir um pode tirar o mesmo militar de outro.'] : []), ...(faltam.length ? [`Ainda sem escala gerada: ${faltam.join(', ')}.`] : []), 'É só uma simulação, nada foi alterado.']]
+    ]);
+  }
+
+  // Recebe o que a IA entendeu e executa. Nada aqui grava.
+  function escolherMilitar(nome, seguir) {
+    if (/^(eu|mim|meu|me)$/.test(norm(nome).trim())) {
+      const eu = estado.militares.find(m => usuarioLogado?.saram && mesmo(m.saram, usuarioLogado.saram));
+      return eu ? seguir(eu) : opcoes('Seu SARAM não está no cadastro de militares. Escreva o nome de quem você quer consultar.', []);
+    }
+    const l = nome ? acharMilitares(`o ${norm(nome)}`) : [];
+    if (l.length === 1) return seguir(l[0]);
+    return opcoes(!nome ? 'De qual militar? Escreva o nome na pergunta.' : l.length ? 'Encontrei mais de um militar com esse nome. Qual deles?' : `Não encontrei "${nome}" no cadastro de militares.`, l.slice(0, 8).map(m => [`${m.nome} (${m.funcao})`, () => ocupar(() => seguir(m))]));
+  }
+  function executar(a) {
+    const hoje = hojeISO(), ini = a.inicio || '', mes = a.mes || (ini ? ini.slice(0, 7) : mesAberto()), f = a.funcao ? estado.funcoes.find(x => norm(x) === norm(a.funcao)) || funcaoCitada(a.funcao) || '' : '';
+    const cor = a.cor ? (obterCoresServico().find(c => norm(c.id) === norm(a.cor) || norm(c.nome) === norm(a.cor)) || {}).id || '' : '';
+    const comDia = seguir => ini ? seguir(ini) : opcoes('De qual dia? Escreva a data na pergunta, como 20/01.', []);
+    switch (a.acao) {
+      case 'substituir': return comDia(d => a.militar ? escolherMilitar(a.militar, m => substituir(m, '', d)) : substituir(null, f, d));
+      case 'explicar': return escolherMilitar(a.militar, m => responderEscala({ militares: [m], mes, dia: ini ? Number(ini.slice(8)) : null }));
+      case 'conferir': return conferir(mes);
+      case 'proximo': return escolherMilitar(a.militar || 'eu', proximos);
+      case 'equipe': return equipe(ini || hoje);
+      case 'ranking': return ranking(f, cor, a.ordem);
+      case 'indisponibilidade': return escolherMilitar(a.militar, m => indisponibilidade(m, ini, a.fim, a.motivo));
+      case 'whatsapp': return a.militar ? escolherMilitar(a.militar, m => whatsapp(ini, m)) : whatsapp(ini, null);
+      case 'mudancas': return mudancas(mes);
+      case 'simular': return escolherMilitar(a.militar, m => simular(m, ini, a.fim));
+      default: return opcoes('Não consegui fazer essa consulta. Tente perguntar de outro jeito.', []);
+    }
+  }
+
+  function anotar(pergunta, feito) { mensagens = [...mensagens, { role: 'user', content: semSaram(pergunta) }, { role: 'assistant', content: `(O app respondeu na tela. Consulta: ${semSaram(feito)})` }].slice(-6); }
+  async function perguntar() {
+    const texto = campo.value.trim();
+    if (!texto || enviar.disabled) return;
+    const minha = rodada;
+    $('ajudaSugestoes')?.remove();
+    balao('user', texto); campo.value = '';
+    const escala = entenderEscala(texto);
+    if (escala) {
+      const [m] = escala.militares;
+      anotar(texto, `explicar${m ? `, militar ${m.nome}` : ''}${escala.dia ? `, dia ${escala.mes}-${dois(escala.dia)}` : ''}`);
+      return ocupar(() => responderEscala(escala));
+    }
+    ultimo = null; enviar.disabled = true;
+    const espera = balao('assistant', 'Um momento...');
+    try {
+      const envio = [...mensagens, { role: 'user', content: semSaram(texto) }].slice(-5);
+      const d = await chamar({ mensagens: envio, telas: lerTelas(), contexto: { hoje: hojeISO(), mesAberto: mesAberto(), funcoes: estado.funcoes, cores: obterCoresServico().map(c => c.nome) } });
+      if (minha !== rodada) return;
+      if (d.acao) {
+        espera.remove();
+        anotar(texto, Object.entries(d.acao).map(([k, v]) => `${k} ${v}`).join(', '));
+        try { await executar(d.acao); }
+        catch (e) { console.error('Ajuda:', e); balao('erro', 'Não consegui consultar a escala. Tente novamente.'); }
+        return;
+      }
+      mensagens = [...envio, { role: 'assistant', content: d.resposta }];
+      espera.remove();
+      const b = balao('assistant', d.resposta);
+      if (d.tela) {
+        const f = d.tela === 'vagas/regras' && podeEditarSistema() ? funcaoCitada(texto) : null;
+        if (f) b.append(el('div', { className: 'ajuda-regra' }, regraAtual(f)));
+        const ir = el('button', { type: 'button', className: 'ajuda-ir' }, 'Abrir esta tela');
+        ir.onclick = () => irPara(d.tela, f); b.append(ir);
+      }
+      b.scrollIntoView({ block: 'nearest' });
+    } catch (e) {
+      if (minha !== rodada) return;
+      console.error('Ajuda:', e.message); espera.remove();
+      balao('erro', e.conhecido ? e.message : 'Não foi possível falar com a ajuda. Verifique a internet e tente novamente.');
+      campo.value = texto;
+    } finally { if (minha === rodada) enviar.disabled = false; }
+  }
+  function fechar(focar = true) { painel.hidden = true; abrir.setAttribute('aria-expanded', 'false'); if (focar) abrir.focus({ preventScroll: true }); }
+  abrir.onclick = () => {
+    if (!painel.hidden) return fechar();
+    if (!conversa.childElementCount) iniciar();
+    painel.hidden = false; abrir.setAttribute('aria-expanded', 'true'); campo.focus();
+  };
+  // No celular, abrir o menu lateral fecha a ajuda para um não cobrir o outro.
+  document.querySelector('.cci-mobile')?.addEventListener('click', () => { if (!painel.hidden) fechar(false); });
+  $('ajudaFechar').onclick = () => fechar();
+  painel.addEventListener('keydown', e => { if (e.key === 'Escape') fechar(); });
+  $('ajudaForm').addEventListener('submit', e => { e.preventDefault(); perguntar(); });
+
+  // Só aparece com o usuário dentro do sistema; ao sair, a conversa é apagada.
+  const sistema = document.getElementById('sistemaPrincipal');
+  const acompanharLogin = () => {
+    const dentro = !sistema.classList.contains('hidden');
+    if (!dentro) { fechar(false); conversa.textContent = ''; mensagens = []; ultimo = null; rodada++; }
+  };
+  new MutationObserver(acompanharLogin).observe(sistema, { attributes: true, attributeFilter: ['class'] });
+  acompanharLogin();
+})();

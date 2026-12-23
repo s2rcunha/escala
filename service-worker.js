@@ -1,81 +1,63 @@
-const CACHE_NAME = 'escala-cci-v1';
-
-const ARQUIVOS_CACHE = [
+const CACHE_NAME = 'sesci-pwa-v19-assistente-consultas-20261223';
+const APP_SHELL = [
   './',
-  './Index.html',
+  './index.html',
+  './assistente.js',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png'
 ];
 
-// ======================================================
-// INSTALAÇÃO
-// Cacheia apenas os arquivos locais essenciais da PWA.
-// ======================================================
 self.addEventListener('install', event => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then(cache => cache.addAll(ARQUIVOS_CACHE))
+      .then(cache => cache.addAll(APP_SHELL))
+      .then(() => self.skipWaiting())
   );
-
-  self.skipWaiting();
 });
 
-// ======================================================
-// ATIVAÇÃO
-// Remove caches antigos quando houver nova versão.
-// ======================================================
 self.addEventListener('activate', event => {
   event.waitUntil(
-    caches.keys().then(nomesCaches => {
-      return Promise.all(
-        nomesCaches
-          .filter(nome => nome !== CACHE_NAME)
-          .map(nome => caches.delete(nome))
-      );
-    })
+    caches.keys()
+      .then(keys => Promise.all(
+        keys.filter(key => key !== CACHE_NAME).map(key => caches.delete(key))
+      ))
+      .then(() => self.clients.claim())
   );
-
-  self.clients.claim();
 });
 
-// ======================================================
-// FETCH
-// Não interfere com APIs externas, principalmente
-// Google Apps Script.
-// ======================================================
 self.addEventListener('fetch', event => {
-  const requisicao = event.request;
-  const url = new URL(requisicao.url);
+  const request = event.request;
+  if (request.method !== 'GET') return;
 
-  // Nunca intercepta POST ou outros métodos.
-  if (requisicao.method !== 'GET') {
-    return;
-  }
+  const url = new URL(request.url);
 
-  // Não intercepta requisições externas.
-  if (url.origin !== self.location.origin) {
+  // Não intercepta APIs, Apps Script nem bibliotecas de outros domínios.
+  if (url.origin !== self.location.origin) return;
+
+  if (request.mode === 'navigate') {
+    event.respondWith(
+      fetch(request)
+        .then(response => {
+          const copy = response.clone();
+          caches.open(CACHE_NAME).then(cache => cache.put('./index.html', copy));
+          return response;
+        })
+        .catch(() => caches.match('./index.html'))
+    );
     return;
   }
 
   event.respondWith(
-    fetch(requisicao)
-      .then(resposta => {
-        // Atualiza o cache somente com respostas válidas.
-        if (resposta && resposta.status === 200) {
-          const copia = resposta.clone();
-
-          caches.open(CACHE_NAME)
-            .then(cache => cache.put(requisicao, copia));
+    caches.match(request).then(cached => {
+      if (cached) return cached;
+      return fetch(request).then(response => {
+        if (response && response.ok) {
+          const copy = response.clone();
+          caches.open(CACHE_NAME).then(cache => cache.put(request, copy));
         }
-
-        return resposta;
-      })
-      .catch(() => {
-        return caches.match(requisicao)
-          .then(respostaCache => {
-            return respostaCache || caches.match('./Index.html');
-          });
-      })
+        return response;
+      });
+    })
   );
 });
