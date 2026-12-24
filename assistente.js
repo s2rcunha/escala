@@ -429,35 +429,19 @@ button:focus-visible{outline:3px solid #f59e0b;outline-offset:2px}
       const s = `${mes}-${dois(d)}`; if (s >= hoje) l.push(`${s === hoje ? 'Hoje, ' : ''}${brDia(s)}: ${vagasDoDia(mes, d).filter(([, id]) => mesmo(id, m.id)).map(([k]) => k).join(', ')}`);
     }
     const fim = mesesComEscala().at(-1);
-cartao(l.length ? `Próximo serviço de ${m.nome}: ${l[0]}.` : `${m.nome} não tem serviço marcado de hoje em diante${fim ? `, na escala gerada até ${mesBR(fim)}` : ''}.`, [['Depois desse', l.slice(1, 6)]]);
+    cartao(l.length ? `Próximos serviços de ${m.nome}:` : `${m.nome} não tem serviço marcado de hoje em diante${fim ? `, na escala gerada até ${mesBR(fim)}` : ''}.`, [['', l.slice(0, 6)]]);
   }
   function equipe(data) {
     const v = vagasDoDia(data.slice(0, 7), Number(data.slice(8)));
     if (!escalaDe(data.slice(0, 7))?.dados) return opcoes(`Não há escala gerada para ${mesBR(data.slice(0, 7))}.`, []);
     cartao(v.length ? `De serviço em ${brDia(data)}:` : `Ninguém está escalado em ${br(data)}.`, [['', v.map(([k, id]) => `${k}: ${nomeDe(id)}`)]], v.length && podeEditarSistema() ? [['Texto para o WhatsApp', () => textoEquipe(data)]] : []);
   }
-  // Quadrinhos = serviços tirados. Só soma o lastro quando a pergunta fala em total ou lastro.
-  const lerBase = t => /\btota(l|is)\b|\bsoma\w*|acumulad/.test(t) || (/lastro/.test(t) && /quadrinho/.test(t)) ? 'total' : /lastro/.test(t) ? 'lastros' : 'quadrinhos';
-  // "Quem tem mais quadrinhos vermelhos na função X?": reconhecida aqui, sem depender da IA.
-  function entenderRanking(texto) {
-    const t = norm(texto), cor = obterCoresServico().find(c => new RegExp(`\\b${norm(c.nome).replace(/[^a-z0-9 ]/g, '')}s?\\b`).test(t));
-    if (/\bcomo (faco|posso|vejo|mudo|que)\b/.test(t) || !/\b(quem|qual|quais)\b/.test(t) || !/\b(quadrinhos?|lastros?|servicos?)\b/.test(t) && !cor) return null;
-    const m = /\b(?:tem|tirou|esta com|teve|possui)\s+(?:o |a |os |as )?(mais|menos|maior|menor)\b/.exec(t);
-    if (!m || /\bdia \d|\d{1,2}\/\d|\b(neste|nesse|deste|desse|no) mes\b/.test(t) || new RegExp(`\\b(${MESES.join('|')})\\b`).test(t)) return null;
-    return { acao: 'ranking', funcao: funcaoCitada(texto) || undefined, cor: cor?.nome, ordem: /mais|maior/.test(m[1]) ? 'mais' : 'menos', base: lerBase(t) };
-  }
-  function ranking(funcao, cor, ordem, base = 'quadrinhos') {
-    if (!funcao) return opcoes('De qual função?', estado.funcoes.map(f => [f, () => ocupar(() => ranking(f, cor, ordem, base))]));
-    const mes = mesAberto(), q = acumulados(funcao, mes), mais = ordem === 'mais';
-    const conta = id => { const t = q(id), x = cor ? t.porCor[cor] || {} : Object.values(t.porCor).reduce((a, y) => ({ quadrinhos: a.quadrinhos + y.quadrinhos, lastros: a.lastros + y.lastros }), { quadrinhos: 0, lastros: 0 }), Q = x.quadrinhos || 0, L = x.lastros || 0; return { Q, L, v: base === 'total' ? Q + L : base === 'lastros' ? L : Q }; };
-    const l = obterMilitaresParaEscala(funcao).map(m => ({ m, ...conta(m.id) })).sort((a, b) => (a.v - b.v) * (mais ? -1 : 1));
-    if (!l.length) return opcoes(`Não há militar ativo em ${funcao}.`, []);
-    const nome = n => (base === 'total' ? 'no total (quadrinhos + lastros)' : (n === 1 ? base.slice(0, -1) : base)) + (cor ? ` ${base === 'total' ? 'de cor ' + nomeCor(cor).toLowerCase() : corDe(cor, n)}` : ''), topo = l.filter(x => x.v === l[0].v);
-    const junta = a => a.length > 1 ? a.slice(0, -1).join(', ') + ' e ' + a.at(-1) : a[0];
-    cartao(topo.length === l.length && l.length > 1 ? `Em ${funcao}, todos estão iguais: ${l[0].v} ${nome(l[0].v)}.` : `Em ${funcao}, quem tem ${mais ? 'mais' : 'menos'} ${topo.length > 1 ? 'são' : 'é'} ${junta(topo.map(x => x.m.nome))}: ${l[0].v} ${nome(l[0].v)}${topo.length > 1 ? ' cada' : ''}.`, [
-      ['Todos, na ordem', l.map(x => `${x.m.nome}: ${base === 'total' ? `${x.v} (${x.Q} + ${plural(x.L, 'lastro', 'lastros')})` : x.v}${base === 'quadrinhos' && x.L ? ` (+ ${plural(x.L, 'lastro', 'lastros')})` : ''}`)],
-      ['', [`Contado até ${mesBR(mes)}, o mês aberto na tela${cor ? '' : ', somando todas as cores'}. Só militares ativos.`]]
-    ], [['Abrir Quadrinhos e Totais', () => irPara('gerador/quadrinhos')]]);
+  function ranking(funcao, cor, ordem) {
+    if (!funcao) return opcoes('De qual função?', estado.funcoes.map(f => [f, () => ocupar(() => ranking(f, cor, ordem))]));
+    const mes = mesAberto(), q = acumulados(funcao, mes), valor = t => cor ? t.porCor[cor]?.total ?? 0 : t.totalGeral;
+    const l = obterMilitaresParaEscala(funcao).map(m => ({ m, t: q(m.id) })).sort((a, b) => (valor(a.t) - valor(b.t)) * (ordem === 'mais' ? -1 : 1));
+    const det = t => { const x = cor ? t.porCor[cor] || { quadrinhos: 0, lastros: 0 } : Object.values(t.porCor).reduce((s, y) => ({ quadrinhos: s.quadrinhos + y.quadrinhos, lastros: s.lastros + y.lastros }), { quadrinhos: 0, lastros: 0 }); return x.lastros ? ` (${x.quadrinhos} + ${plural(x.lastros, 'lastro', 'lastros')})` : ''; };
+    cartao(l.length ? `${funcao}, ${cor ? `serviços ${corDe(cor)}` : 'total de serviços'} acumulados até ${mesBR(mes)}, de quem tem ${ordem === 'mais' ? 'mais para menos' : 'menos para mais'}:` : `Não há militar ativo em ${funcao}.`, [['', l.map(x => `${x.m.nome}: ${valor(x.t)}${det(x.t)}`)]], [['Abrir Quadrinhos e Totais', () => irPara('gerador/quadrinhos')]]);
   }
 
   // 5. Indisponibilidade por frase: só preenche o formulário; quem registra é o escalante.
@@ -598,7 +582,7 @@ cartao(l.length ? `Próximo serviço de ${m.nome}: ${l[0]}.` : `${m.nome} não t
       case 'conferir': return conferir(mes);
       case 'proximo': return escolherMilitar(a.militar || 'eu', proximos);
       case 'equipe': return equipe(ini || hoje);
-      case 'ranking': return ranking(f, cor, a.ordem, a.base);
+      case 'ranking': return ranking(f, cor, a.ordem);
       case 'indisponibilidade': return escolherMilitar(a.militar, m => indisponibilidade(m, ini, a.fim, a.motivo));
       case 'whatsapp': return a.militar ? escolherMilitar(a.militar, m => whatsapp(ini, m)) : whatsapp(ini, null);
       case 'mudancas': return mudancas(mes);
@@ -607,8 +591,7 @@ cartao(l.length ? `Próximo serviço de ${m.nome}: ${l[0]}.` : `${m.nome} não t
     }
   }
 
-  // O histórico guarda a consulta no MESMO formato que a IA deve responder: se ela repetir, o app executa.
-  function anotar(pergunta, acao) { mensagens = [...mensagens, { role: 'user', content: semSaram(pergunta) }, { role: 'assistant', content: 'ACAO: ' + semSaram(JSON.stringify(acao)) }].slice(-6); }
+  function anotar(pergunta, feito) { mensagens = [...mensagens, { role: 'user', content: semSaram(pergunta) }, { role: 'assistant', content: `(O app respondeu na tela. Consulta: ${semSaram(feito)})` }].slice(-6); }
   async function perguntar() {
     const texto = campo.value.trim();
     if (!texto || enviar.disabled) return;
@@ -622,15 +605,13 @@ cartao(l.length ? `Próximo serviço de ${m.nome}: ${l[0]}.` : `${m.nome} não t
         if (doDia.length === 1) troca.achados = doDia;
       }
       const seguir = m => troca.data ? substituir(m, '', troca.data) : escolherDia(m, d => substituir(m, '', d));
-      ultimo = null; anotar(texto, { acao: 'substituir', militar: troca.nome || undefined, inicio: troca.data || undefined });
+      ultimo = null; anotar(texto, `substituir${troca.nome ? `, militar ${troca.nome}` : ''}${troca.data ? `, dia ${troca.data}` : ''}`);
       return ocupar(() => troca.achados.length > 1 ? opcoes('Encontrei mais de um militar com esse nome. Qual deles?', troca.achados.slice(0, 8).map(m => [`${m.nome} (${m.funcao})`, () => ocupar(() => seguir(m))])) : troca.achados.length ? seguir(troca.achados[0]) : escolherMilitar('eu', seguir));
     }
-    const rank = entenderRanking(texto);
-    if (rank) { ultimo = null; anotar(texto, rank); return ocupar(() => executar(rank)); }
     const escala = entenderEscala(texto);
     if (escala) {
       const [m] = escala.militares;
-anotar(texto, { acao: 'explicar', militar: m?.nome, inicio: escala.dia ? `${escala.mes}-${dois(escala.dia)}` : undefined });
+      anotar(texto, `explicar${m ? `, militar ${m.nome}` : ''}${escala.dia ? `, dia ${escala.mes}-${dois(escala.dia)}` : ''}`);
       return ocupar(() => responderEscala(escala));
     }
     ultimo = null; enviar.disabled = true;
@@ -641,10 +622,7 @@ anotar(texto, { acao: 'explicar', militar: m?.nome, inicio: escala.dia ? `${esca
       if (minha !== rodada) return;
       if (d.acao) {
         espera.remove();
-        const dito = norm([...mensagens.filter(m => m.role === 'user').map(m => m.content), texto].join(' '));
-        if (d.acao.cor && !dito.includes(norm(d.acao.cor).slice(0, 4))) delete d.acao.cor; // cor que ninguém pediu
-        if (d.acao.acao === 'ranking') d.acao.base = lerBase(norm(texto));
-        anotar(texto, d.acao);
+        anotar(texto, Object.entries(d.acao).map(([k, v]) => `${k} ${v}`).join(', '));
         try { await executar(d.acao); }
         catch (e) { console.error('Ajuda:', e); balao('erro', 'Não consegui consultar a escala. Tente novamente.'); }
         return;
