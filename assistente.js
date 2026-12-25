@@ -26,6 +26,11 @@
 .ajuda-regra{margin-top:10px;padding:9px 11px;border-radius:8px;background:#eff6ff;color:#1e3a8a;font-size:14px}
 .ajuda-ir,.ajuda-sug button{min-height:44px;padding:8px 14px;border-radius:9px;border:1px solid #1d4ed8;background:#fff;color:#1d4ed8;font:inherit;font-size:14px;font-weight:600;cursor:pointer;text-align:left}
 .ajuda-ir{display:block;margin-top:10px}
+.ajuda-print{margin-top:10px;font-size:13px;color:#475569}
+.ajuda-print button{display:block;width:100%;padding:0;border:1px solid #cbd5e1;border-radius:8px;background:#fff;overflow:hidden;cursor:zoom-in}
+.ajuda-print img{display:block;width:100%;height:auto}
+#ajudaAmpliada{position:fixed;inset:0;z-index:1400;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:16px;border:0;background:rgba(15,23,42,.92);color:#fff;font:inherit;font-size:14px;cursor:zoom-out}
+#ajudaAmpliada img{max-width:100%;max-height:calc(100dvh - 72px);object-fit:contain}
 .ajuda-secao{margin-top:10px;white-space:normal}
 .ajuda-secao strong{display:block;font-size:14px;color:#1e3a8a}
 .ajuda-secao ul{margin:4px 0 0;padding-left:18px;font-size:14px;line-height:1.45}
@@ -236,6 +241,27 @@ button:focus-visible{outline:3px solid #f59e0b;outline-offset:2px}
     if (!r.ok || !(d.resposta || d.acao)) throw Object.assign(new Error(d.erro || 'A ajuda não respondeu. Tente novamente.'), { conhecido: true });
     return d;
   }
+  // Prints das respostas cadastradas: vêm do Worker com a sessão; tocar amplia.
+  async function mostrarImagens(b, nomes, titulo) {
+    for (const nome of (Array.isArray(nomes) ? nomes : []).slice(0, 3)) {
+      const caixa = el('div', { className: 'ajuda-print' }, 'Carregando imagem...'), minha = rodada; b.append(caixa);
+      try {
+        const r = await fetch(URL_IA, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: tokenSessao, modo: 'imagem', nome }) });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const url = URL.createObjectURL(await r.blob());
+        if (minha !== rodada) return URL.revokeObjectURL(url);
+        const abrirGrande = el('button', { type: 'button', title: 'Ampliar' }), img = el('img', { src: url, alt: 'Imagem de apoio: ' + (titulo || nome) });
+        abrirGrande.append(img); caixa.textContent = ''; caixa.append(abrirGrande);
+        abrirGrande.onclick = () => {
+          const f = el('button', { type: 'button', id: 'ajudaAmpliada', title: 'Fechar' });
+          f.append(el('img', { src: url, alt: img.alt }), el('span', {}, 'Toque para fechar'));
+          f.onclick = () => { f.remove(); abrirGrande.focus(); };
+          f.onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); f.onclick(); } };
+          raiz.append(f); f.focus();
+        };
+      } catch (e) { console.error('Ajuda:', e.message); caixa.textContent = 'Não foi possível carregar a imagem.'; }
+    }
+  }
   async function ocupar(acao) {
     const minha = rodada; enviar.disabled = true;
     try { await acao(); } catch (e) { console.error('Ajuda:', e); if (minha === rodada) balao('erro', 'Não consegui consultar a escala. Tente novamente.'); }
@@ -249,7 +275,7 @@ button:focus-visible{outline:3px solid #f59e0b;outline-offset:2px}
   function iniciar() {
     mensagens = []; ultimo = null; rodada++; conversa.textContent = ''; campo.value = ''; enviar.disabled = false;
     const edita = podeEditarSistema();
-    balao('assistant', `Pergunte com suas palavras. Exemplos:\n${(edita ? ['Quem pode substituir o Silva no dia 20?', 'Por que o Silva não foi escalado dia 15?', 'Silva de férias de 10/01 a 25/01', 'Se o Silva sair de 10/01 a 25/01, quem cobre?', 'Quem tem menos vermelhos?', 'Como mudo a regra de descanso?'] : ['Por que o Silva está escalado dia 15?', 'Quando é meu próximo serviço?', 'Quem tem menos vermelhos?', 'Como exporto a escala em PDF?']).map(x => '• ' + x).join('\n')}\n\nEu consulto e explico. Quem altera é você.`);
+    balao('assistant', `Pergunte com suas palavras. Exemplos:\n${(edita ? ['A escala do mês está correta?', 'Quem pode substituir o Silva no dia 20?', 'Por que o Silva não foi escalado dia 15?', 'Silva de férias de 10/01 a 25/01', 'Se o Silva sair de 10/01 a 25/01, quem cobre?', 'Quem tem menos vermelhos?', 'Como mudo a regra de descanso?'] : ['Por que o Silva está escalado dia 15?', 'Quando é meu próximo serviço?', 'Quem tem menos vermelhos?', 'Como exporto a escala em PDF?']).map(x => '• ' + x).join('\n')}\n\nEu consulto e explico. Quem altera é você.`);
     const s = el('div', { className: 'ajuda-sug', id: 'ajudaSugestoes' });
     const atalhos = [['Meu próximo serviço', () => executar({ acao: 'proximo' })], ['Quem está de serviço hoje', () => equipe(hojeISO())],
       ...(edita ? [['Conferir o mês antes de publicar', () => conferir(mesAberto())], ['Texto para o WhatsApp', () => whatsapp('', null)], ['O que mudou na escala do mês', () => mudancas(mesAberto())]] : [])];
@@ -382,44 +408,79 @@ button:focus-visible{outline:3px solid #f59e0b;outline-offset:2px}
     }
   }
 
-  // 3. Conferência antes de publicar
+  // 3. Conferência antes de publicar: "a escala do mês está correta?"
   function conferir(mes) {
     if (soEditor()) return;
-    const e = escalaDe(mes);
-    if (!e?.dados) return opcoes(`Não há escala gerada para ${mesBR(mes)}.`, []);
+    const e = escalaDe(mes), outros = obterEscalasGeradasNaoPublicadas().filter(m => m !== mes && m >= hojeISO().slice(0, 7)).map(m => [`Conferir ${mesBR(m)}`, () => { if (!enviar.disabled) ocupar(() => conferir(m)); }]);
+    if (!e?.dados || !Object.keys(e.dados).length) return opcoes(`Não há escala gerada para ${mesBR(mes)}.`, outros);
     const est = obterEstruturaDaEscala(e), [ano, me] = mes.split('-').map(Number), ultimoDia = new Date(ano, me, 0).getDate();
-    const semEscala = [], vazias = {}, graves = [], excecoes = [], reduzidos = [], manuais = [], carga = {};
-    const ativas = est.funcoes.filter(f => {
-      if (!Number(est.vagas[f] ?? 1)) return false;
-      const tem = Object.values(e.dados).some(v => Object.entries(v || {}).some(([k, id]) => id && obterFuncaoDaChave(k) === f));
-      if (!tem) semEscala.push(f); return tem;
-    });
+    const qtd = f => est.funcoes.includes(f) ? Number(est.vagas[f] ?? 1) : 0, dias = l => `${l.length === 1 ? 'dia' : 'dias'} ${l.join(', ')}`;
+    const vazias = {}, sobras = {}, graves = [], excecoes = [], reduzidos = [], carga = {};
+    const semEscala = est.funcoes.filter(f => qtd(f) && !Object.values(e.dados).some(v => Object.entries(v || {}).some(([k, id]) => id && obterFuncaoDaChave(k) === f)));
     comEscala(mes, () => {
-      for (let d = 1; d <= ultimoDia; d++) for (const f of ativas) for (let n = 1; n <= Number(est.vagas[f] ?? 1); n++) {
-        const k = `${f} #${n}`, id = e.dados[d]?.[k];
-        if (!id) { (vazias[k] ||= []).push(d); continue; }
-        (carga[f] ||= {})[id] = (carga[f][id] || 0) + 1;
-        // Descanso entre dois serviços do mesmo mês aparece só no segundo dia, para não repetir.
-        const v = semFuturos(classificarCandidatoTrocaManual(d, k, id).violacoes).filter(x => !(/(depois|já reservado|antes do próximo bloco)/.test(x) && x.includes(`/${mesBR(mes)}`)));
-        if (!v.length) continue;
-        const destino = v.some(x => /indispon|duas vezes|outra função|não encontrado/.test(x)) ? graves : v.every(x => x.includes('descanso reduzido')) ? reduzidos : excecoes;
-        destino.push(`Dia ${d}, ${nomeDe(id)}: ${v.join('; ')}`);
+      for (let d = 1; d <= ultimoDia; d++) {
+        const esperadas = est.funcoes.filter(f => !semEscala.includes(f)).flatMap(f => Array.from({ length: qtd(f) }, (_, n) => `${f} #${n + 1}`));
+        for (const [k, id] of Object.entries(e.dados[d] || {})) if (id && !esperadas.includes(k)) (sobras[k] ||= []).push(d);
+        for (const k of esperadas) {
+          const f = obterFuncaoDaChave(k), id = e.dados[d]?.[k], m = id && estado.militares.find(x => mesmo(x.id, id));
+          if (!id) { (vazias[k] ||= []).push(d); continue; }
+          (carga[f] ||= {})[id] = (carga[f][id] || 0) + 1;
+          // Descanso entre dois serviços do mesmo mês aparece só no segundo dia, para não repetir.
+          const v = semFuturos(classificarCandidatoTrocaManual(d, k, id).violacoes).filter(x => !(/(depois|já reservado|antes do próximo bloco)/.test(x) && x.includes(`/${mesBR(mes)}`)));
+          if (m && m.ativo === false) v.unshift('militar está inativo no cadastro');
+          if (!v.length) continue;
+          const destino = !m || v.some(x => /inativo|indispon|duas vezes|outra função|não encontrado|inexistente/.test(x)) ? graves : v.every(x => x.includes('descanso reduzido')) ? reduzidos : excecoes;
+          destino.push(`Dia ${d}, ${k}, ${nomeDe(id)}: ${[...new Set(v)].join('; ')}${e.alteracoesManuais?.[d]?.[k] ? ' (colocado manualmente)' : ''}`);
+        }
       }
     });
-    for (const x of trocasDoMes(mes)) manuais.push(x.linha);
-    const nVazias = Object.values(vazias).reduce((n, l) => n + l.length, 0);
+    // O que mudou no cadastro depois que a escala foi gerada.
+    const cores = [], estrutura = [], semServico = [];
+    for (let d = 1; d <= ultimoDia; d++) {
+      const gravada = e.coresDias?.[`${mes}-${dois(d)}`], hoje = obterClassificacaoDia(new Date(ano, me - 1, d));
+      if (gravada && gravada !== hoje.cor) cores.push(`Dia ${d}: gerado como ${nomeCor(gravada).toLowerCase()}, mas hoje está classificado como ${nomeCor(hoje.cor).toLowerCase()}${hoje.motivo ? ` (${hoje.motivo})` : ''}`);
+    }
+    for (const f of [...new Set([...est.funcoes, ...estado.funcoes])]) {
+      const agora = estado.funcoes.includes(f) ? Number(estado.vagas[f] ?? 0) : 0;
+      if (agora !== qtd(f)) estrutura.push(`${f}: a escala tem ${plural(qtd(f), 'vaga', 'vagas')} por dia, e o cadastro hoje pede ${agora}`);
+    }
+    for (const f of Object.keys(carga)) for (const m of obterMilitaresParaEscala(f)) if (!carga[f][m.id]) {
+      const livres = Array.from({ length: ultimoDia }, (_, i) => `${mes}-${dois(i + 1)}`).filter(s => !labIndisponivel(m.id, s)).length;
+      if (livres) semServico.push(`${m.nome} (${f})${livres < ultimoDia ? `: disponível em ${plural(livres, 'dia', 'dias')}` : ''}`);
+    }
+    const manuais = trocasDoMes(mes).map(x => x.linha), nVazias = Object.values(vazias).reduce((n, l) => n + l.length, 0);
     const distribuicao = Object.entries(carga).map(([f, c]) => {
       const n = obterMilitaresParaEscala(f).map(m => [m.nome, c[m.id] || 0]), max = Math.max(...n.map(x => x[1])), min = Math.min(...n.map(x => x[1]));
       const quem = v => { const q = n.filter(x => x[1] === v).map(x => x[0]); return q.length > 3 ? `${q.length} militares` : q.join(', '); };
       return !n.length ? `${f}: sem militar ativo` : max === min ? `${f}: todos com ${max}` : `${f}: de ${min} (${quem(min)}) a ${max} (${quem(max)})`;
     });
-    const situacao = !e.publicadaEm ? 'ainda não publicada' : e.alteradaAposPublicacaoEm ? 'alterada depois de publicada, aguardando republicação' : 'publicada';
-    cartao(`Conferência de ${mesBR(mes)} (${situacao}):`, [
-      ['Resumo', [plural(nVazias, 'vaga vazia', 'vagas vazias'), `${plural(graves.length, 'serviço', 'serviços')} com impedimento, ${excecoes.length} em exceção e ${reduzidos.length} com descanso reduzido`, plural(manuais.length, 'alteração manual', 'alterações manuais')]],
-      ['Funções sem escala no mês', semEscala], ['Vagas vazias', Object.entries(vazias).map(([k, l]) => `${k}: ${l.length === 1 ? 'dia' : 'dias'} ${l.join(', ')}`)], ['Impedimentos', graves], ['Exceções às regras', excecoes], ['Descanso reduzido', reduzidos], ['Alterações manuais', manuais],
-      ['Serviços no mês por função', distribuicao],
-      ['', ['Conferido com as regras e indisponibilidades cadastradas hoje.']]
-    ], [verEscala(mes)]);
+    const junta = l => l.length > 1 ? `${l.slice(0, -1).join(', ')} e ${l.at(-1)}` : l[0];
+    const conta = (l, um, varios) => l.length ? [plural(l.length, um, varios)] : [];
+    const corrigir = [...conta(semEscala, 'função sem escala', 'funções sem escala'), ...(nVazias ? [plural(nVazias, 'vaga vazia', 'vagas vazias')] : []), ...conta(graves, 'serviço com impedimento', 'serviços com impedimento')];
+    const revisar = [...conta(excecoes, 'exceção às regras', 'exceções às regras'), ...conta(reduzidos, 'descanso reduzido', 'descansos reduzidos'), ...conta(cores, 'dia com cor diferente', 'dias com cor diferente'), ...conta(estrutura, 'diferença no número de vagas', 'diferenças no número de vagas'), ...conta(Object.keys(sobras), 'vaga fora da estrutura', 'vagas fora da estrutura'), ...conta(semServico, 'militar sem serviço no mês', 'militares sem serviço no mês')];
+    const situacao = !e.publicadaEm ? 'Ela ainda não foi publicada.' : e.alteradaAposPublicacaoEm ? 'Ela mudou depois de publicada e precisa ser publicada de novo.' : 'Ela já está publicada.';
+    const veredito = corrigir.length ? `A escala de ${mesBR(mes)} ainda precisa de correção: ${junta(corrigir)}.${revisar.length ? ` Também há pontos para revisar: ${junta(revisar)}.` : ''}`
+      : revisar.length ? `A escala de ${mesBR(mes)} não tem vaga vazia nem impedimento, mas vale revisar: ${junta(revisar)}.`
+      : `Não encontrei vaga vazia, impedimento nem exceção na escala de ${mesBR(mes)}.`;
+    cartao(`${veredito} ${situacao}`, [
+      ['Corrigir: funções sem escala no mês', semEscala], ['Corrigir: vagas vazias', Object.entries(vazias).map(([k, l]) => `${k}: ${dias(l)}`)], ['Corrigir: serviços com impedimento', graves],
+      ['Revisar: exceções às regras', excecoes], ['Revisar: descanso reduzido', reduzidos], ['Revisar: cor do dia mudou depois da geração', cores], ['Revisar: número de vagas mudou depois da geração', estrutura],
+      ['Revisar: militar em vaga que não aparece na escala', Object.entries(sobras).map(([k, l]) => `${k}: ${dias(l)}`)], ['Revisar: militares ativos sem serviço no mês', semServico],
+      ['Para saber: alterações manuais', manuais], ['Para saber: serviços no mês por função', distribuicao],
+      ['', ['Conferi com as regras, as indisponibilidades e o cadastro de hoje. A decisão de publicar é do escalante.']]
+    ], [verEscala(mes), ...outros]);
+  }
+  // "A escala do mês está correta?", "tem vaga vazia?", "posso publicar?": reconhecidas aqui, sem depender da IA.
+  function entenderConferir(texto) {
+    const t = norm(texto).replace(/[?!.,]/g, ' ');
+    if (/\b(como|por ?que|porque|pq|onde|justa|quem)\b/.test(t) || acharMilitares(t).length) return null;
+    const escala = /\bescalas?\b/.test(t), verbo = /\b(confer\w+|confir\w+|revis\w+|verifi\w+|valid\w+|chec\w+|analis\w+)\b/.test(t);
+    const estado_ = /\b(cert[ao]s?|corret[ao]s?|ok|pronta|completa|em ordem|fechada)\b/.test(t), erro = /\b(erros?|errad\w+|problemas?|furos?|buracos?|discrepanci\w+|pendenci\w+|inconsistenci\w+|falhas?|falta\w*)\b/.test(t);
+    const vaga = /\b(vagas?|dias?)\b.*\b(vazi\w+|abert\w+|sem (ninguem|militar|gente)|falta\w*|em branco|preench\w+|descobert\w+)\b/.test(t) || /\b(vazi\w+|falta\w*|sobr\w+)\b.*\bvagas?\b/.test(t), publicar = /\b(posso|pode|podemos|da para|da pra|pronta para|pronta pra|antes de)\b.*\bpublic\w+/.test(t);
+    if (!(vaga || publicar || (escala && (verbo || estado_ || erro))) || /\b(regras?|ferias|csv|eventual|eventuais|missao)\b/.test(t)) return null;
+    const d = lerData(t); let mes = d.mes;
+    if (!d.mesDito && /\b(proximo mes|mes que vem|mes seguinte)\b/.test(t)) { const h = new Date(); mes = iso(new Date(h.getFullYear(), h.getMonth() + 1, 1)).slice(0, 7); }
+    return { acao: 'conferir', mes };
   }
 
   // 4. Consultas rápidas
@@ -429,19 +490,35 @@ button:focus-visible{outline:3px solid #f59e0b;outline-offset:2px}
       const s = `${mes}-${dois(d)}`; if (s >= hoje) l.push(`${s === hoje ? 'Hoje, ' : ''}${brDia(s)}: ${vagasDoDia(mes, d).filter(([, id]) => mesmo(id, m.id)).map(([k]) => k).join(', ')}`);
     }
     const fim = mesesComEscala().at(-1);
-    cartao(l.length ? `Próximos serviços de ${m.nome}:` : `${m.nome} não tem serviço marcado de hoje em diante${fim ? `, na escala gerada até ${mesBR(fim)}` : ''}.`, [['', l.slice(0, 6)]]);
+cartao(l.length ? `Próximo serviço de ${m.nome}: ${l[0]}.` : `${m.nome} não tem serviço marcado de hoje em diante${fim ? `, na escala gerada até ${mesBR(fim)}` : ''}.`, [['Depois desse', l.slice(1, 6)]]);
   }
   function equipe(data) {
     const v = vagasDoDia(data.slice(0, 7), Number(data.slice(8)));
     if (!escalaDe(data.slice(0, 7))?.dados) return opcoes(`Não há escala gerada para ${mesBR(data.slice(0, 7))}.`, []);
     cartao(v.length ? `De serviço em ${brDia(data)}:` : `Ninguém está escalado em ${br(data)}.`, [['', v.map(([k, id]) => `${k}: ${nomeDe(id)}`)]], v.length && podeEditarSistema() ? [['Texto para o WhatsApp', () => textoEquipe(data)]] : []);
   }
-  function ranking(funcao, cor, ordem) {
-    if (!funcao) return opcoes('De qual função?', estado.funcoes.map(f => [f, () => ocupar(() => ranking(f, cor, ordem))]));
-    const mes = mesAberto(), q = acumulados(funcao, mes), valor = t => cor ? t.porCor[cor]?.total ?? 0 : t.totalGeral;
-    const l = obterMilitaresParaEscala(funcao).map(m => ({ m, t: q(m.id) })).sort((a, b) => (valor(a.t) - valor(b.t)) * (ordem === 'mais' ? -1 : 1));
-    const det = t => { const x = cor ? t.porCor[cor] || { quadrinhos: 0, lastros: 0 } : Object.values(t.porCor).reduce((s, y) => ({ quadrinhos: s.quadrinhos + y.quadrinhos, lastros: s.lastros + y.lastros }), { quadrinhos: 0, lastros: 0 }); return x.lastros ? ` (${x.quadrinhos} + ${plural(x.lastros, 'lastro', 'lastros')})` : ''; };
-    cartao(l.length ? `${funcao}, ${cor ? `serviços ${corDe(cor)}` : 'total de serviços'} acumulados até ${mesBR(mes)}, de quem tem ${ordem === 'mais' ? 'mais para menos' : 'menos para mais'}:` : `Não há militar ativo em ${funcao}.`, [['', l.map(x => `${x.m.nome}: ${valor(x.t)}${det(x.t)}`)]], [['Abrir Quadrinhos e Totais', () => irPara('gerador/quadrinhos')]]);
+  // Quadrinhos = serviços tirados. Só soma o lastro quando a pergunta fala em total ou lastro.
+  const lerBase = t => /\btota(l|is)\b|\bsoma\w*|acumulad/.test(t) || (/lastro/.test(t) && /quadrinho/.test(t)) ? 'total' : /lastro/.test(t) ? 'lastros' : 'quadrinhos';
+  // "Quem tem mais quadrinhos vermelhos na função X?": reconhecida aqui, sem depender da IA.
+  function entenderRanking(texto) {
+    const t = norm(texto), cor = obterCoresServico().find(c => new RegExp(`\\b${norm(c.nome).replace(/[^a-z0-9 ]/g, '')}s?\\b`).test(t));
+    if (/\bcomo (faco|posso|vejo|mudo|que)\b/.test(t) || !/\b(quem|qual|quais)\b/.test(t) || !/\b(quadrinhos?|lastros?|servicos?)\b/.test(t) && !cor) return null;
+    const m = /\b(?:tem|tirou|esta com|teve|possui)\s+(?:o |a |os |as )?(mais|menos|maior|menor)\b/.exec(t);
+    if (!m || /\bdia \d|\d{1,2}\/\d|\b(neste|nesse|deste|desse|no) mes\b/.test(t) || new RegExp(`\\b(${MESES.join('|')})\\b`).test(t)) return null;
+    return { acao: 'ranking', funcao: funcaoCitada(texto) || undefined, cor: cor?.nome, ordem: /mais|maior/.test(m[1]) ? 'mais' : 'menos', base: lerBase(t) };
+  }
+  function ranking(funcao, cor, ordem, base = 'quadrinhos') {
+    if (!funcao) return opcoes('De qual função?', estado.funcoes.map(f => [f, () => ocupar(() => ranking(f, cor, ordem, base))]));
+    const mes = mesAberto(), q = acumulados(funcao, mes), mais = ordem === 'mais';
+    const conta = id => { const t = q(id), x = cor ? t.porCor[cor] || {} : Object.values(t.porCor).reduce((a, y) => ({ quadrinhos: a.quadrinhos + y.quadrinhos, lastros: a.lastros + y.lastros }), { quadrinhos: 0, lastros: 0 }), Q = x.quadrinhos || 0, L = x.lastros || 0; return { Q, L, v: base === 'total' ? Q + L : base === 'lastros' ? L : Q }; };
+    const l = obterMilitaresParaEscala(funcao).map(m => ({ m, ...conta(m.id) })).sort((a, b) => (a.v - b.v) * (mais ? -1 : 1));
+    if (!l.length) return opcoes(`Não há militar ativo em ${funcao}.`, []);
+    const nome = n => (base === 'total' ? 'no total (quadrinhos + lastros)' : (n === 1 ? base.slice(0, -1) : base)) + (cor ? ` ${base === 'total' ? 'de cor ' + nomeCor(cor).toLowerCase() : corDe(cor, n)}` : ''), topo = l.filter(x => x.v === l[0].v);
+    const junta = a => a.length > 1 ? a.slice(0, -1).join(', ') + ' e ' + a.at(-1) : a[0];
+    cartao(topo.length === l.length && l.length > 1 ? `Em ${funcao}, todos estão iguais: ${l[0].v} ${nome(l[0].v)}.` : `Em ${funcao}, quem tem ${mais ? 'mais' : 'menos'} ${topo.length > 1 ? 'são' : 'é'} ${junta(topo.map(x => x.m.nome))}: ${l[0].v} ${nome(l[0].v)}${topo.length > 1 ? ' cada' : ''}.`, [
+      ['Todos, na ordem', l.map(x => `${x.m.nome}: ${base === 'total' ? `${x.v} (${x.Q} + ${plural(x.L, 'lastro', 'lastros')})` : x.v}${base === 'quadrinhos' && x.L ? ` (+ ${plural(x.L, 'lastro', 'lastros')})` : ''}`)],
+      ['', [`Contado até ${mesBR(mes)}, o mês aberto na tela${cor ? '' : ', somando todas as cores'}. Só militares ativos.`]]
+    ], [['Abrir Quadrinhos e Totais', () => irPara('gerador/quadrinhos')]]);
   }
 
   // 5. Indisponibilidade por frase: só preenche o formulário; quem registra é o escalante.
@@ -582,7 +659,7 @@ button:focus-visible{outline:3px solid #f59e0b;outline-offset:2px}
       case 'conferir': return conferir(mes);
       case 'proximo': return escolherMilitar(a.militar || 'eu', proximos);
       case 'equipe': return equipe(ini || hoje);
-      case 'ranking': return ranking(f, cor, a.ordem);
+      case 'ranking': return ranking(f, cor, a.ordem, a.base);
       case 'indisponibilidade': return escolherMilitar(a.militar, m => indisponibilidade(m, ini, a.fim, a.motivo));
       case 'whatsapp': return a.militar ? escolherMilitar(a.militar, m => whatsapp(ini, m)) : whatsapp(ini, null);
       case 'mudancas': return mudancas(mes);
@@ -591,7 +668,8 @@ button:focus-visible{outline:3px solid #f59e0b;outline-offset:2px}
     }
   }
 
-  function anotar(pergunta, feito) { mensagens = [...mensagens, { role: 'user', content: semSaram(pergunta) }, { role: 'assistant', content: `(O app respondeu na tela. Consulta: ${semSaram(feito)})` }].slice(-6); }
+  // O histórico guarda a consulta no MESMO formato que a IA deve responder: se ela repetir, o app executa.
+  function anotar(pergunta, acao) { mensagens = [...mensagens, { role: 'user', content: semSaram(pergunta) }, { role: 'assistant', content: 'ACAO: ' + semSaram(JSON.stringify(acao)) }].slice(-6); }
   async function perguntar() {
     const texto = campo.value.trim();
     if (!texto || enviar.disabled) return;
@@ -605,13 +683,17 @@ button:focus-visible{outline:3px solid #f59e0b;outline-offset:2px}
         if (doDia.length === 1) troca.achados = doDia;
       }
       const seguir = m => troca.data ? substituir(m, '', troca.data) : escolherDia(m, d => substituir(m, '', d));
-      ultimo = null; anotar(texto, `substituir${troca.nome ? `, militar ${troca.nome}` : ''}${troca.data ? `, dia ${troca.data}` : ''}`);
+      ultimo = null; anotar(texto, { acao: 'substituir', militar: troca.nome || undefined, inicio: troca.data || undefined });
       return ocupar(() => troca.achados.length > 1 ? opcoes('Encontrei mais de um militar com esse nome. Qual deles?', troca.achados.slice(0, 8).map(m => [`${m.nome} (${m.funcao})`, () => ocupar(() => seguir(m))])) : troca.achados.length ? seguir(troca.achados[0]) : escolherMilitar('eu', seguir));
     }
+    const rank = entenderRanking(texto);
+    if (rank) { ultimo = null; anotar(texto, rank); return ocupar(() => executar(rank)); }
+    const conf = entenderConferir(texto);
+    if (conf) { ultimo = null; anotar(texto, conf); return ocupar(() => executar(conf)); }
     const escala = entenderEscala(texto);
     if (escala) {
       const [m] = escala.militares;
-      anotar(texto, `explicar${m ? `, militar ${m.nome}` : ''}${escala.dia ? `, dia ${escala.mes}-${dois(escala.dia)}` : ''}`);
+anotar(texto, { acao: 'explicar', militar: m?.nome, inicio: escala.dia ? `${escala.mes}-${dois(escala.dia)}` : undefined });
       return ocupar(() => responderEscala(escala));
     }
     ultimo = null; enviar.disabled = true;
@@ -622,7 +704,10 @@ button:focus-visible{outline:3px solid #f59e0b;outline-offset:2px}
       if (minha !== rodada) return;
       if (d.acao) {
         espera.remove();
-        anotar(texto, Object.entries(d.acao).map(([k, v]) => `${k} ${v}`).join(', '));
+        const dito = norm([...mensagens.filter(m => m.role === 'user').map(m => m.content), texto].join(' '));
+        if (d.acao.cor && !dito.includes(norm(d.acao.cor).slice(0, 4))) delete d.acao.cor; // cor que ninguém pediu
+        if (d.acao.acao === 'ranking') d.acao.base = lerBase(norm(texto));
+        anotar(texto, d.acao);
         try { await executar(d.acao); }
         catch (e) { console.error('Ajuda:', e); balao('erro', 'Não consegui consultar a escala. Tente novamente.'); }
         return;
@@ -636,6 +721,7 @@ button:focus-visible{outline:3px solid #f59e0b;outline-offset:2px}
         const ir = el('button', { type: 'button', className: 'ajuda-ir' }, 'Abrir esta tela');
         ir.onclick = () => irPara(d.tela, f); b.append(ir);
       }
+      if (d.imagens?.length) mostrarImagens(b, d.imagens, d.titulo);
       b.scrollIntoView({ block: 'nearest' });
     } catch (e) {
       if (minha !== rodada) return;
@@ -660,7 +746,7 @@ button:focus-visible{outline:3px solid #f59e0b;outline-offset:2px}
   const sistema = document.getElementById('sistemaPrincipal');
   const acompanharLogin = () => {
     const dentro = !sistema.classList.contains('hidden');
-    if (!dentro) { fechar(false); conversa.textContent = ''; mensagens = []; ultimo = null; rodada++; }
+    if (!dentro) { fechar(false); $('ajudaAmpliada')?.remove(); conversa.textContent = ''; mensagens = []; ultimo = null; rodada++; }
   };
   new MutationObserver(acompanharLogin).observe(sistema, { attributes: true, attributeFilter: ['class'] });
   acompanharLogin();
