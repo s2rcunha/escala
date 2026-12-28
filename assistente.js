@@ -2,8 +2,7 @@
 // Usa do app: tokenSessao, estado, podeEditarSistema, abrirSubpaginaCCI, obterRegrasEfetivasFuncao. Não grava nada.
 (() => {
   'use strict';
-  const URL_PUBLICADA = 'https://sesci-assistente.ccibaco.workers.dev';
-  const URL_IA = location.hostname === 'localhost' && location.port === '8100' ? 'http://localhost:8787' : URL_PUBLICADA;
+  const URL_IA = API_BASE + '/assistente';
   const norm = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const el = (tag, attrs = {}, texto = '') => { const e = document.createElement(tag); Object.assign(e, attrs); if (texto) e.textContent = texto; return e; };
 
