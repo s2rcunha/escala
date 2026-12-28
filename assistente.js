@@ -742,11 +742,13 @@ anotar(texto, { acao: 'explicar', militar: m?.nome, inicio: escala.dia ? `${esca
   painel.addEventListener('keydown', e => { if (e.key === 'Escape') fechar(); });
   $('ajudaForm').addEventListener('submit', e => { e.preventDefault(); perguntar(); });
 
-  // Só aparece com o usuário dentro do sistema; ao sair, a conversa é apagada.
+  // Só aparece para Editor e Administrador dentro do sistema; ao sair, a conversa é apagada.
   const sistema = document.getElementById('sistemaPrincipal');
   const acompanharLogin = () => {
     const dentro = !sistema.classList.contains('hidden');
-    if (!dentro) { fechar(false); $('ajudaAmpliada')?.remove(); conversa.textContent = ''; mensagens = []; ultimo = null; rodada++; }
+    const liberado = dentro && ['editor', 'administrador'].includes(obterPerfilAtual());
+    lugar.style.display = liberado ? '' : 'none';
+    if (!liberado) { fechar(false); $('ajudaAmpliada')?.remove(); conversa.textContent = ''; mensagens = []; ultimo = null; rodada++; }
   };
   new MutationObserver(acompanharLogin).observe(sistema, { attributes: true, attributeFilter: ['class'] });
   acompanharLogin();
