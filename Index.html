@@ -66,6 +66,16 @@ if (location.protocol === 'http:' || location.protocol === 'https:') {
       color: #4b5563;
     }
 
+    .celula-cobertura .botao-justificativa, .celula-cobertura .pdf-militar, .celula-cobertura .pdf-militar * {
+      color: #ffffff !important;
+    }
+    .celula-cobertura .botao-justificativa:hover {
+      background-color: #14532d !important;
+    }
+    .celula-cobertura select {
+      color: #1f2937;
+    }
+
     .pdf-exportacao {
       overflow: visible !important;
       width: max-content !important;
@@ -783,6 +793,18 @@ body.web-laboratorio #webLabBotao{background:#7f1d1d;color:white}
 <tbody id="tabelaMilitares"></tbody>
 </table>
 </div>
+<div class="hidden fixed inset-0 z-50 items-center justify-center bg-black bg-opacity-40 p-4" id="modalCobertura" role="dialog" aria-labelledby="tituloModalCobertura" onclick="if (event.target === this) fecharModalCobertura()">
+<div class="w-full max-w-md rounded bg-white p-5 shadow-lg">
+<h3 class="mb-3 text-lg font-bold" id="tituloModalCobertura">Também pode cobrir</h3>
+<p class="mb-1 text-sm text-gray-600" id="descricaoCobertura"></p>
+<p class="mb-3 text-sm text-gray-600">Marque as escalas em que ele pode ser puxado ou trocar serviço. O gerador nunca o escala nelas sozinho.</p>
+<div class="mb-4 space-y-2 overflow-y-auto" id="listaFuncoesCobertura" style="max-height:45vh"></div>
+<div class="flex justify-end gap-2">
+<button class="rounded bg-gray-200 px-4 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-300" onclick="fecharModalCobertura()" type="button">Cancelar</button>
+<button class="rounded bg-green-600 px-4 py-2 text-sm font-semibold text-white hover:bg-green-700" onclick="salvarCoberturaMilitar()" type="button">Salvar</button>
+</div>
+</div>
+</div>
 <div class="hidden fixed inset-0 z-50 items-center justify-center bg-black bg-opacity-40 p-4" id="modalPromocao" onclick="if (event.target === this) fecharModalPromocao()">
 <div class="w-full max-w-md rounded bg-white p-5 shadow-lg">
 <h3 class="mb-3 text-lg font-bold">Promover militar</h3>
@@ -1155,6 +1177,20 @@ body.web-laboratorio #webLabBotao{background:#7f1d1d;color:white}
 <button class="rounded bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700" onclick="fecharModalJustificativa()" type="button">Fechar</button>
 </div>
 </div>
+</div>
+<div class="hidden fixed inset-0 z-50 items-center justify-center bg-black bg-opacity-50 p-4" id="modalOperacaoCobertura" role="dialog" aria-labelledby="tituloOperacaoCobertura">
+<form class="flex max-h-[90vh] w-full max-w-xl flex-col rounded bg-white shadow-xl" onsubmit="concluirOperacaoCobertura(event)">
+<h3 class="border-b px-5 py-4 text-lg font-bold text-gray-800" id="tituloOperacaoCobertura">Militar de outra escala</h3>
+<div class="space-y-3 overflow-y-auto px-5 py-4 text-sm text-gray-700">
+<p id="descricaoOperacaoCobertura"></p>
+<div class="space-y-2" id="opcoesOperacaoCobertura"></div>
+<p class="text-xs text-gray-600" id="notaOperacaoCobertura"></p>
+</div>
+<div class="flex justify-end gap-2 border-t px-5 py-3">
+<button class="rounded bg-gray-200 px-4 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-300" onclick="concluirOperacaoCobertura(null)" type="button">Cancelar</button>
+<button class="rounded bg-green-700 px-4 py-2 text-sm font-semibold text-white hover:bg-green-800" type="submit">Continuar</button>
+</div>
+</form>
 </div>
 <div class="hidden fixed inset-0 z-50 items-center justify-center bg-black bg-opacity-50 p-4" id="modalAlteracaoManual">
 <form class="flex max-h-[90vh] w-full max-w-xl flex-col rounded bg-white shadow-xl" onsubmit="confirmarJustificativaAlteracaoManual(event)">
@@ -1615,6 +1651,7 @@ if (
 estado.escala = {};
       estado.militares.forEach(militar => {
         if (militar.ativo === undefined) militar.ativo = true;
+        if (!Array.isArray(militar.funcoesCobertura)) militar.funcoesCobertura = [];
         if (!militar.contagemInicialServicos || typeof militar.contagemInicialServicos !== 'object') {
           militar.contagemInicialServicos = {};
         }
@@ -1913,6 +1950,57 @@ async function salvarEstadoNoServidor(
       return separador === -1 ? chave : chave.slice(0, separador);
     }
 
+    // =====================================================
+    // COBERTURA ENTRE ESCALAS — militar de outra função em uma vaga (puxado ou troca).
+    // escala.coberturas[dia][vaga] guarda quem veio, de qual função e quem ele substituiu.
+    //  - Quadrinho: conta na função de ORIGEM de quem cobriu.
+    //  - Descanso e indisponibilidade: valem para quem realmente tirou o serviço.
+    //  - Rotação: enxerga o SUBSTITUÍDO, que perde a vez; a fila nunca vê alguém de fora.
+    // =====================================================
+    const COR_COBERTURA = '#166534';
+
+    function obterCobertura(escala, dia, chave) {
+      const cobertura = escala?.coberturas?.[dia]?.[chave];
+      return cobertura?.funcaoOrigem && cobertura.militarId === escala.dados?.[dia]?.[chave] ? cobertura : null;
+    }
+
+    function obterFuncaoContagem(escala, dia, chave) {
+      return obterCobertura(escala, dia, chave)?.funcaoOrigem || obterFuncaoDaChave(chave);
+    }
+
+    function militarPodeCobrir(militar, funcao) {
+      return Boolean(militar) && (militar.funcao === funcao || (militar.funcoesCobertura || []).includes(funcao));
+    }
+
+    function listarCoberturas(escala) {
+      return Object.entries(escala?.coberturas || {}).flatMap(([dia, vagas]) =>
+        Object.keys(vagas || {}).map(chave => ({ dia: Number(dia), chave, cobertura: obterCobertura(escala, dia, chave) }))
+      ).filter(item => item.cobertura);
+    }
+
+    // Cópia usada só pela rotação: as vagas cobertas voltam a mostrar o substituído.
+    function obterEscalaParaRotacao(escala) {
+      const lista = listarCoberturas(escala);
+      if (!lista.length) return escala;
+      const copia = { ...escala, coresDias: { ...(escala.coresDias || {}) } };
+      const campos = { alteracoesManuais: 'alteracao', adiantamentosAutomaticos: 'adiantamento', substituicoes: 'substituicao' };
+      const [ano, mes] = escala.mesAno.split('-').map(Number);
+      if (!escala.coresDias) Object.keys(escala.dados).forEach(dia => {
+        copia.coresDias[`${escala.mesAno}-${String(dia).padStart(2, '0')}`] = obterCorDiaEscala(escala, new Date(ano, mes - 1, Number(dia)), Number(dia));
+      });
+      copia.dados = { ...escala.dados };
+      Object.keys(campos).forEach(campo => { copia[campo] = { ...(escala[campo] || {}) }; });
+      lista.forEach(({ dia, chave, cobertura }) => {
+        copia.dados[dia] = { ...copia.dados[dia], [chave]: cobertura.substituido || '' };
+        Object.entries(campos).forEach(([campo, marca]) => {
+          copia[campo][dia] = { ...(copia[campo][dia] || {}) };
+          if (cobertura.marcas?.[marca] === undefined) delete copia[campo][dia][chave];
+          else copia[campo][dia][chave] = cobertura.marcas[marca];
+        });
+      });
+      return copia;
+    }
+
     function escalaTemDiaVermelho(escala, data, dia) {
       if (Array.isArray(escala?.diasVermelhos)) {
         const dataStr = `${data.getFullYear()}-${String(data.getMonth() + 1).padStart(2, '0')}-${String(dia).padStart(2, '0')}`;
@@ -2071,7 +2159,7 @@ async function salvarEstadoNoServidor(
             const cor = obterCorDiaEscala(escala, data, Number(dia));
             if (!(cor in contagem)) contagem[cor] = 0;
             Object.entries(vagas).forEach(([chave, idSalvo]) => {
-              if (idSalvo === militarId && obterFuncaoDaChave(chave) === funcao) contagem[cor]++;
+              if (idSalvo === militarId && obterFuncaoContagem(escala, dia, chave) === funcao) contagem[cor]++;
             });
           });
           Object.values(escala.lastrosIndisponibilidade || {}).flat().forEach(lastro => {
@@ -3293,7 +3381,7 @@ async function inicializar() {
       iframe.removeAttribute('srcdoc');
       document.getElementById('webLabVisualizador').classList.remove('ativo');
     }
-    const WEB_LAB_VISUALIZAR_HTML = "<!DOCTYPE html>\n<html lang=\"pt-BR\">\n<head>\n  <meta charset=\"UTF-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n  <meta name=\"theme-color\" content=\"#b91c1c\">\n  <title>Escala de Serviço - CCI</title>\n  <script src=\"https://cdn.tailwindcss.com\"><\/script>\n  <style>\n    .tabela-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }\n    table { min-width: max-content; }\n    th, td { white-space: nowrap; }\n    .celula-militar { min-width: 150px; white-space: normal; }\n    .militar-nome { display: block; font-weight: 600; }\n    .militar-nome.escala-vermelha { color: #dc2626 !important; }\n    /* Cores da escala Web: troca #ccff00; militar puxado #fca5a5. */\n    .celula-militar[style*=\"#fca5a5\"] .militar-nome.escala-vermelha { color: #991b1b !important; }\n    .tabela-dia { min-width: 0; width: 100%; max-width: 780px; margin: 0 auto; }\n    .tabela-dia th, .tabela-dia td { white-space: normal; }\n    .tabela-dia .celula-militar { min-width: 0; }\n    .pdf-exportacao .tabela-dia { width: 780px; min-width: 780px; }\n    .pdf-exportacao .tabela-dia th, .pdf-exportacao .tabela-dia td { white-space: normal; }\n    .militar-saram { display: block; margin-top: 2px; font-size: 0.9em; font-weight: 400; color: #4b5563; }\n    /* A visualização permanece rolável; somente a cópia do PDF é expandida. */\n    .pdf-exportacao table { min-width: max-content; width: max-content; }\n    .pdf-exportacao th, .pdf-exportacao td { white-space: nowrap; }\n    .pdf-exportacao .celula-militar { white-space: normal; }\n\n\n    .militar-com-detalhes { display:inline-flex; flex-direction:column; align-items:center; gap:2px; width:100%; border-radius:5px; padding:3px; cursor:pointer; text-decoration:underline; text-decoration-style:dotted; text-underline-offset:3px; }\n    .militar-com-detalhes:focus-visible { outline:2px solid #2563eb; outline-offset:2px; }\n    .indicador-detalhes { font-size:10px; font-weight:600; color:#1e40af; text-decoration:none; }\n    #modalDetalhesEscala { position:fixed; inset:0; z-index:10000; background:rgba(15,23,42,.67); display:none; align-items:center; justify-content:center; padding:12px; }\n    #modalDetalhesEscala.aberto { display:flex; }\n    .conteudo-detalhes { width:min(620px,100%); max-height:88vh; overflow:auto; background:white; border-radius:12px; padding:18px; box-shadow:0 15px 40px #0004; }\n    .texto-detalhes { white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; line-height:1.5; }\n    @media print { #modalDetalhesEscala { display:none!important; } }\n  </style>\n  <script src=\"https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js\"><\/script>\n  <script src=\"https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js\"><\/script>\n</head>\n<body class=\"bg-gray-100 font-sans text-gray-800\">\n  <main class=\"mx-auto max-w-[1600px] p-3 md:p-6\">\n    <header class=\"mb-4 rounded-lg bg-white p-4 shadow-sm\">\n      <div class=\"flex flex-wrap items-center justify-between gap-3\">\n        <div>\n          <h1 class=\"text-xl font-bold text-red-700\">Escala de Serviço - CCI</h1>\n          <p id=\"mesPublicacao\" class=\"mt-1 text-sm font-semibold text-gray-700\">Carregando escala...</p>\n          <p id=\"ultimaAtualizacao\" class=\"mt-1 text-xs text-gray-500\"></p>\n        </div>\n        <div class=\"flex flex-wrap items-end gap-2\">\n          <label class=\"text-xs font-semibold text-gray-600\">\n            Escala\n            <select id=\"seletorEscala\" class=\"mt-1 min-w-[190px] rounded border border-gray-300 bg-white px-3 py-2 text-sm text-gray-800\"\n                    onchange=\"carregarEscalaPublicada(this.value)\">\n              <option value=\"\">Carregando...</option>\n            </select>\n          </label>\n          <label class=\"text-xs font-semibold text-gray-600\">\n            Exibir função\n            <select id=\"seletorFuncao\" class=\"mt-1 min-w-[190px] rounded border border-gray-300 bg-white px-3 py-2 text-sm text-gray-800\" onchange=\"filtrarFuncaoEscala()\" disabled>\n              <option value=\"\">Todas as funções</option>\n            </select>\n          </label>\n          <label class=\"text-xs font-semibold text-gray-600\">\n            Militar escalado\n            <select id=\"seletorMilitar\" class=\"mt-1 min-w-[210px] max-w-[270px] rounded border border-gray-300 bg-white px-3 py-2 text-sm text-gray-800\" onchange=\"filtrarMilitarEscala()\" disabled>\n              <option value=\"\">Todos os militares</option>\n            </select>\n          </label>\n          <label class=\"text-xs font-semibold text-gray-600\">\n            Dia da escala\n            <select id=\"seletorDia\" class=\"mt-1 min-w-[155px] rounded border border-gray-300 bg-white px-3 py-2 text-sm text-gray-800\" onchange=\"filtrarDiaEscala()\" disabled>\n              <option value=\"\">Mês completo</option>\n            </select>\n          </label>\n          <button id=\"btnImprimir\" type=\"button\" onclick=\"exportarPDF()\" class=\"inline-flex items-center justify-center rounded bg-gray-800 px-4 py-2 text-sm font-semibold text-white hover:bg-gray-700\">Gerar PDF</button>\n          <button id=\"btnAtualizar\" type=\"button\" onclick=\"atualizarPaginaEscalas()\" class=\"inline-flex min-w-[112px] items-center justify-center gap-2 rounded bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:cursor-wait disabled:opacity-70\">\n            <svg id=\"spinnerAtualizar\" class=\"hidden h-4 w-4 animate-spin\" viewBox=\"0 0 24 24\" fill=\"none\" aria-hidden=\"true\">\n              <circle class=\"opacity-25\" cx=\"12\" cy=\"12\" r=\"10\" stroke=\"currentColor\" stroke-width=\"4\"></circle>\n              <path class=\"opacity-75\" fill=\"currentColor\" d=\"M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z\"></path>\n            </svg>\n            <span id=\"textoBtnAtualizar\">Atualizar</span>\n          </button>\n        </div>\n      </div>\n      <div id=\"legendaCores\" class=\"mt-3 flex flex-wrap gap-2 text-xs\"></div>\n    </header>\n\n    <section class=\"rounded-lg bg-white p-3 shadow-sm md:p-5\">\n      <div id=\"mensagem\" class=\"py-10 text-center text-gray-500\">Carregando...</div>\n      <div id=\"areaTabela\" class=\"tabela-wrap hidden\">\n        <table class=\"w-full border-collapse border border-gray-300 text-xs\">\n          <thead><tr id=\"cabecalho\" class=\"bg-gray-800 text-white\"></tr></thead>\n          <tbody id=\"corpo\"></tbody>\n        </table>\n      </div>\n\n    </section>\n\n    <footer class=\"py-5 text-center text-xs text-gray-500\">🧪 LABORATÓRIO — PUBLICAÇÃO SIMULADA, NÃO DISPONÍVEL AO PÚBLICO</footer>\n  </main>\n\n\n  <div id=\"modalDetalhesEscala\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"tituloDetalhesEscala\" onclick=\"if(event.target===this)fecharDetalhesEscala()\">\n    <div class=\"conteudo-detalhes\">\n      <div class=\"flex items-start justify-between gap-3 mb-4\"><div><h2 id=\"tituloDetalhesEscala\" class=\"text-lg font-bold text-gray-900\">Detalhes do serviço</h2><p id=\"subtituloDetalhesEscala\" class=\"text-sm text-gray-600\"></p></div><button type=\"button\" class=\"rounded bg-gray-200 px-3 py-2 font-semibold\" onclick=\"fecharDetalhesEscala()\" aria-label=\"Fechar detalhes\">✕</button></div>\n      <div id=\"corpoDetalhesEscala\" class=\"space-y-4 text-sm\"></div>\n      <div class=\"mt-5 text-right\"><button type=\"button\" class=\"rounded bg-gray-800 px-4 py-2 text-white\" onclick=\"fecharDetalhesEscala()\">Fechar</button></div>\n    </div>\n  </div>\n\n<script>\nconst SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwX4H9ATieL04h7vZJ6taBdNbgDzB8CoPaHahRj7rAXyArRod3GKlAGoyHmq06KEqGaeA/exec';\n\nfunction escaparHTML(valor) {\n  return String(valor ?? '').replace(/[&<>'\"]/g, caractere => ({\n    '&': '&amp;', '<': '&lt;', '>': '&gt;', \"'\": '&#39;', '\"': '&quot;'\n  })[caractere]);\n}\n\nfunction formatarMesAno(mesAno) {\n  if (!/^\\d{4}-\\d{2}$/.test(String(mesAno || ''))) return '';\n  const [ano, mes] = mesAno.split('-').map(Number);\n  return new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric' })\n    .format(new Date(ano, mes - 1, 1))\n    .replace(/^./, letra => letra.toUpperCase());\n}\n\nfunction ehDiaVermelho(publicacao, ano, mes, dia) {\n  const dataISO = `${ano}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`;\n  if (Array.isArray(publicacao.diasVermelhos)) return publicacao.diasVermelhos.includes(dataISO);\n  const semana = new Date(ano, mes - 1, dia).getDay();\n  return semana === 0 || semana === 6;\n}\n\nfunction renderizarLegenda(publicacao) {\n  const mapa = new Map();\n  Object.values(publicacao.cores || {}).forEach(dia => {\n    Object.values(dia || {}).forEach(item => {\n      if (item?.cor && item?.legenda) mapa.set(`${item.cor}|${item.legenda}`, /puxad/i.test(item.legenda) ? {...item, cor: '#fca5a5'} : item);\n    });\n  });\n  document.getElementById('legendaCores').innerHTML = [...mapa.values()].map(item =>\n    `<span class=\"inline-flex items-center gap-1 rounded border bg-white px-2 py-1\"><span class=\"inline-block h-3 w-3 rounded border\" style=\"background:${escaparHTML(item.cor)}\"></span>${escaparHTML(item.legenda)}</span>`\n  ).join('');\n}\n\nlet publicacaoAtual = null;\n\nfunction atualizarSeletorFuncoes(publicacao) {\n  const seletor = document.getElementById('seletorFuncao');\n  const funcoes = (publicacao?.estrutura?.funcoes || []).filter((funcao, indice, lista) =>\n    lista.indexOf(funcao) === indice && Number(publicacao.estrutura?.vagas?.[funcao] || 0) > 0\n  );\n  seletor.innerHTML = '<option value=\"\">Todas as funções</option>' +\n    funcoes.map((funcao, indice) => `<option value=\"${indice + 1}\">${escaparHTML(funcao)}</option>`).join('');\n  seletor.disabled = !funcoes.length;\n  seletor.value = '';\n}\n\nfunction atualizarSeletorDias(publicacao) {\n  const seletor = document.getElementById('seletorDia');\n  const selecionado = seletor.value;\n  if (!publicacao?.mesAno) {\n    seletor.innerHTML = '<option value=\"\">Mês completo</option>';\n    seletor.disabled = true;\n    return;\n  }\n  const [ano, mes] = publicacao.mesAno.split('-').map(Number);\n  const qtd = new Date(ano, mes, 0).getDate();\n  const diasSemana = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];\n  seletor.innerHTML = '<option value=\"\">Mês completo</option>' +\n    Array.from({length: qtd}, (_, i) => {\n      const dia = i + 1;\n      return `<option value=\"${dia}\">${String(dia).padStart(2, '0')}/${String(mes).padStart(2, '0')} — ${diasSemana[new Date(ano, mes - 1, dia).getDay()]}</option>`;\n    }).join('');\n  seletor.value = [...seletor.options].some(o => o.value === selecionado) ? selecionado : '';\n  seletor.disabled = false;\n}\n\n// A lista considera apenas militares efetivamente escalados no mês publicado.\n// O SARAM identifica o militar quando disponível; publicações antigas usam o nome.\nfunction identificarMilitar(publicado) {\n  if (!publicado) return null;\n  const nome = String(typeof publicado === 'object' ? (publicado.nome || '') : publicado).trim();\n  const saram = String(typeof publicado === 'object' ? (publicado.saram || '') : '').trim();\n  if (!nome) return null;\n  const chave = saram ? 's:' + saram.replace(/\\D/g, '') : 'n:' + nome.toLocaleLowerCase('pt-BR').replace(/\\s+/g, ' ');\n  return { nome, saram, chave };\n}\n\nfunction atualizarSeletorMilitares(publicacao) {\n  const seletor = document.getElementById('seletorMilitar');\n  const anterior = seletor.value;\n  const indiceFuncao = Number(document.getElementById('seletorFuncao').value || 0);\n  const estrutura = publicacao?.estrutura || {funcoes: [], vagas: {}};\n  const funcoes = (estrutura.funcoes || []).filter((funcao, indice, lista) =>\n    lista.indexOf(funcao) === indice && Number(estrutura.vagas?.[funcao] || 0) > 0\n  );\n  const funcaoEscolhida = indiceFuncao > 0 ? funcoes[indiceFuncao - 1] : null;\n  const chavesPermitidas = new Set();\n  (funcaoEscolhida ? [funcaoEscolhida] : funcoes).forEach(funcao => {\n    const vagas = Number(estrutura.vagas?.[funcao] || 0);\n    for (let i = 1; i <= vagas; i++) chavesPermitidas.add(`${funcao} #${i}`);\n  });\n  const militares = new Map();\n  Object.values(publicacao?.dados || {}).forEach(dia => {\n    Object.entries(dia || {}).forEach(([chave, registro]) => {\n      if (!chavesPermitidas.has(chave)) return;\n      const militar = identificarMilitar(registro);\n      if (militar && !militares.has(militar.chave)) militares.set(militar.chave, militar);\n    });\n  });\n  const lista = [...militares.values()].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR', {sensitivity:'base'}));\n  seletor.innerHTML = '<option value=\"\">Todos os militares</option>' +\n    lista.map(m => `<option value=\"${escaparHTML(m.chave)}\">${escaparHTML(m.nome)}${m.saram ? ' — ' + escaparHTML(m.saram) : ''}</option>`).join('');\n  seletor.value = lista.some(m => m.chave === anterior) ? anterior : '';\n  seletor.disabled = !lista.length;\n}\n\nfunction filtrarMilitarEscala() {\n  if (publicacaoAtual) renderizarEscala(publicacaoAtual);\n}\n\nfunction filtrarDiaEscala() {\n  if (publicacaoAtual) renderizarEscala(publicacaoAtual);\n}\n\nfunction filtrarFuncaoEscala() {\n  if (publicacaoAtual) {\n    atualizarSeletorMilitares(publicacaoAtual);\n    renderizarEscala(publicacaoAtual);\n  }\n}\n\nfunction obterDetalhesPublicos(publicacao, dia, chave) {\n  const d = publicacao?.detalhes?.[dia]?.[chave];\n  return d && (d.alteracao?.texto || d.observacao?.texto) ? d : null;\n}\nfunction fecharDetalhesEscala() {\n  document.getElementById('modalDetalhesEscala')?.classList.remove('aberto');\n  document.body.style.overflow = '';\n}\nfunction abrirDetalhesEscala(dia, chaveCodificada) {\n  const chave = decodeURIComponent(chaveCodificada);\n  const detalhes = obterDetalhesPublicos(publicacaoAtual, dia, chave);\n  if (!detalhes) return;\n  const militar = identificarMilitar(publicacaoAtual?.dados?.[dia]?.[chave]);\n  document.getElementById('tituloDetalhesEscala').textContent = militar?.nome || 'Detalhes do serviço';\n  const [ano,mes] = (publicacaoAtual?.mesAno || '').split('-');\n  document.getElementById('subtituloDetalhesEscala').textContent = `${String(dia).padStart(2,'0')}/${mes}/${ano} · ${chave}`;\n  const blocos = [];\n  if (detalhes.alteracao?.texto) {\n    const rotulo = detalhes.alteracao.tipo === 'puxado' ? 'Militar puxado' : 'Troca de serviço';\n    blocos.push(`<section><h3 class=\"font-bold text-base mb-2\">${rotulo}</h3><div class=\"texto-detalhes rounded bg-gray-50 border p-3\">${escaparHTML(detalhes.alteracao.texto)}</div></section>`);\n  }\n  if (detalhes.observacao?.texto) {\n    blocos.push(`<section><h3 class=\"font-bold text-base mb-2\">Observação do escalante</h3><div class=\"texto-detalhes rounded bg-gray-50 border p-3\">${escaparHTML(detalhes.observacao.texto)}</div>${detalhes.observacao.legenda ? `<p class=\"mt-2 text-xs text-gray-600\">Legenda: ${escaparHTML(detalhes.observacao.legenda)}</p>` : ''}</section>`);\n  }\n  document.getElementById('corpoDetalhesEscala').innerHTML = blocos.join('');\n  document.getElementById('modalDetalhesEscala').classList.add('aberto');\n  document.body.style.overflow = 'hidden';\n  document.querySelector('#modalDetalhesEscala button')?.focus();\n}\ndocument.addEventListener('keydown', event => { if (event.key === 'Escape') fecharDetalhesEscala(); });\nfunction envolverIdentificacaoComDetalhes(publicacao, dia, chave, identificacao) {\n  if (!obterDetalhesPublicos(publicacao, dia, chave)) return identificacao;\n  return `<button type=\"button\" class=\"militar-com-detalhes\" title=\"Ver justificativa ou observação\" onclick=\"abrirDetalhesEscala(${Number(dia)}, '${encodeURIComponent(chave)}')\">${identificacao}<span class=\"indicador-detalhes\">ⓘ Ver detalhes</span></button>`;\n}\n\nfunction obterIdentificacaoMilitar(publicacao, dia, chave, vermelho) {\n  const publicado = publicacao.dados?.[dia]?.[chave] || '';\n  const nome = typeof publicado === 'object' ? (publicado.nome || '') : publicado;\n  const saram = typeof publicado === 'object' ? (publicado.saram || '') : '';\n  return nome\n    ? envolverIdentificacaoComDetalhes(publicacao, dia, chave, `<span class=\"militar-nome${vermelho ? ' escala-vermelha' : ''}\">${escaparHTML(nome)}</span>${saram ? `<span class=\"militar-saram\">SARAM: ${escaparHTML(saram)}</span>` : ''}`)\n    : '<span class=\"text-gray-400\">Não preenchido</span>';\n}\n\nfunction renderizarEscala(publicacao) {\n  const [ano, mes] = publicacao.mesAno.split('-').map(Number);\n  const diasNoMes = new Date(ano, mes, 0).getDate();\n  const estrutura = publicacao.estrutura || { funcoes: [], vagas: {} };\n  const colunas = [];\n  const militarSelecionado = document.getElementById('seletorMilitar').value;\n  const diaSelecionado = militarSelecionado ? 0 : Number(document.getElementById('seletorDia').value || 0);\n  const indiceSelecionado = diaSelecionado ? 0 : Number(document.getElementById('seletorFuncao').value || 0);\n  const seletorFuncao = document.getElementById('seletorFuncao');\n  seletorFuncao.disabled = !!diaSelecionado || !(publicacao.estrutura?.funcoes || []).length;\n  seletorFuncao.title = diaSelecionado ? 'A visualização por dia sempre exibe toda a equipe.' : ''; \n  const seletorDia = document.getElementById('seletorDia');\n  seletorDia.disabled = !!militarSelecionado;\n  seletorDia.title = militarSelecionado ? 'Para escolher um dia, selecione Todos os militares.' : '';\n  const funcoesDisponiveis = (estrutura.funcoes || []).filter((funcao, indice, lista) =>\n    lista.indexOf(funcao) === indice && Number(estrutura.vagas?.[funcao] || 0) > 0\n  );\n  const funcaoSelecionada = indiceSelecionado > 0 ? funcoesDisponiveis[indiceSelecionado - 1] : null;\n  (estrutura.funcoes || []).forEach(funcao => {\n    if (funcaoSelecionada && funcao !== funcaoSelecionada) return;\n    const qtd = Number(estrutura.vagas?.[funcao] || 0);\n    for (let i = 0; i < qtd; i++) colunas.push({ funcao, chave: `${funcao} #${i + 1}` });\n  });\n\n  const tabela = document.querySelector('#areaTabela table');\n  if (militarSelecionado) {\n    tabela.classList.add('tabela-dia');\n    document.getElementById('cabecalho').innerHTML = '<th class=\"border border-gray-300 p-3 text-center\">Dia</th><th class=\"border border-gray-300 p-3 text-left\">Função</th><th class=\"border border-gray-300 p-3 text-center\">Militar</th>';\n    const nomesDias = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];\n    const linhas = [];\n    for (let dia = 1; dia <= diasNoMes; dia++) {\n      const vermelho = ehDiaVermelho(publicacao, ano, mes, dia);\n      colunas.forEach(col => {\n        const militar = identificarMilitar(publicacao.dados?.[dia]?.[col.chave]);\n        if (!militar || militar.chave !== militarSelecionado) return;\n        const corInfo = publicacao.cores?.[dia]?.[col.chave];\n        const cor = /puxad/i.test(corInfo?.legenda || '') ? '#fca5a5' : (corInfo?.cor || '');\n        const estilo = cor ? ` style=\"background-color:${escaparHTML(cor)}\"` : '';\n        linhas.push(`<tr class=\"${vermelho ? 'bg-amber-50' : ''}\"><td class=\"border border-gray-300 p-3 text-center font-bold\">${String(dia).padStart(2, '0')}/${String(mes).padStart(2, '0')} (${nomesDias[new Date(ano, mes - 1, dia).getDay()]})</td><td class=\"border border-gray-300 p-3 font-semibold\">${escaparHTML(col.funcao)}</td><td class=\"celula-militar border border-gray-300 p-3 text-center\"${estilo}>${obterIdentificacaoMilitar(publicacao, dia, col.chave, vermelho)}</td></tr>`);\n      });\n    }\n    document.getElementById('corpo').innerHTML = linhas.length ? linhas.join('') : '<tr><td colspan=\"3\" class=\"p-6 text-center text-gray-500\">Nenhum serviço encontrado para este militar no mês.</td></tr>';\n    renderizarLegenda(publicacao);\n    return;\n  }\n  if (diaSelecionado >= 1 && diaSelecionado <= diasNoMes) {\n    tabela.classList.add('tabela-dia');\n    const vermelho = ehDiaVermelho(publicacao, ano, mes, diaSelecionado);\n    const diaSemana = ['Domingo', 'Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado'][new Date(ano, mes - 1, diaSelecionado).getDay()];\n    document.getElementById('cabecalho').innerHTML = `<th class=\"border border-gray-300 p-3 text-left\" style=\"width:38%\">Função</th><th class=\"border border-gray-300 p-3 text-center\">${escaparHTML(diaSemana)} — ${String(diaSelecionado).padStart(2, '0')}/${String(mes).padStart(2, '0')}/${ano}</th>`;\n    document.getElementById('corpo').innerHTML = colunas.map(col => {\n      const corOriginal = publicacao.cores?.[diaSelecionado]?.[col.chave]?.cor || '';\n      const cor = /puxad/i.test(publicacao.cores?.[diaSelecionado]?.[col.chave]?.legenda || '') ? '#fca5a5' : corOriginal;\n      const estilo = cor ? ` style=\"background-color:${escaparHTML(cor)}\"` : '';\n      return `<tr><td class=\"border border-gray-300 p-3 font-semibold\">${escaparHTML(col.funcao)}</td><td class=\"celula-militar border border-gray-300 p-3 text-center\"${estilo}>${obterIdentificacaoMilitar(publicacao, diaSelecionado, col.chave, vermelho)}</td></tr>`;\n    }).join('');\n    renderizarLegenda(publicacao);\n    return;\n  }\n  tabela.classList.remove('tabela-dia');\n  document.getElementById('cabecalho').innerHTML =\n    '<th class=\"border border-gray-300 p-2\">Dia</th><th class=\"border border-gray-300 p-2\">Sem.</th>' +\n    colunas.map(col => `<th class=\"border border-gray-300 p-2\">${escaparHTML(col.funcao)}</th>`).join('');\n\n  const nomesDias = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];\n  let html = '';\n  for (let dia = 1; dia <= diasNoMes; dia++) {\n    const vermelho = ehDiaVermelho(publicacao, ano, mes, dia);\n    html += `<tr class=\"${vermelho ? 'bg-amber-50' : ''}\">`;\n    html += `<td class=\"border p-2 text-center font-bold\">${dia}</td>`;\n    html += `<td class=\"border p-2 text-center font-semibold ${vermelho ? 'text-red-600' : 'text-gray-600'}\">${nomesDias[new Date(ano, mes - 1, dia).getDay()]}</td>`;\n    colunas.forEach(col => {\n      const militarPublicado = publicacao.dados?.[dia]?.[col.chave] || '';\n      // Compatibilidade com publicações antigas, que armazenavam apenas o nome.\n      const nome = typeof militarPublicado === 'object' ? (militarPublicado.nome || '') : militarPublicado;\n      const saram = typeof militarPublicado === 'object' ? (militarPublicado.saram || '') : '';\n      const corOriginal = publicacao.cores?.[dia]?.[col.chave]?.cor || '';\n      const cor = /puxad/i.test(publicacao.cores?.[dia]?.[col.chave]?.legenda || '') ? '#fca5a5' : corOriginal;\n      const estilo = cor ? ` style=\"background-color:${escaparHTML(cor)}\"` : '';\n      const identificacao = nome\n        ? `<span class=\"militar-nome${vermelho ? ' escala-vermelha' : ''}\">${escaparHTML(nome)}</span>${saram ? `<span class=\"militar-saram\">SARAM: ${escaparHTML(saram)}</span>` : ''}`\n        : '';\n      html += `<td class=\"celula-militar border p-2 text-center\"${estilo}>${envolverIdentificacaoComDetalhes(publicacao, dia, col.chave, identificacao)}</td>`;\n    });\n    html += '</tr>';\n  }\n  document.getElementById('corpo').innerHTML = html;\n  renderizarLegenda(publicacao);\n}\n\n// Mesmo método do index.html: uma página PDF dimensionada pela escala inteira.\nasync function exportarPDF() {\n  if (document.getElementById('areaTabela').classList.contains('hidden')) {\n    alert('Aguarde o carregamento da escala.');\n    return;\n  }\n  const botao = document.getElementById('btnImprimir');\n  const rotulo = botao.textContent;\n  botao.disabled = true;\n  botao.textContent = 'Gerando PDF...';\n  const areaMedicao = document.createElement('div');\n  areaMedicao.style.cssText = 'position:fixed;left:0;top:0;z-index:-1;pointer-events:none;overflow:visible;background:#fff;padding:0;';\n  try {\n    if (!window.html2canvas || !window.jspdf?.jsPDF) throw new Error('Bibliotecas de PDF indisponíveis.');\n    const copia = document.createElement('div');\n    copia.className = 'pdf-exportacao';\n    copia.style.cssText = 'display:inline-block;width:max-content;background:white;padding:0;margin:0;font-family:Arial,sans-serif;color:#1f2937;';\n    const titulo = document.createElement('div');\n    titulo.style.cssText = 'padding:8px 4px;font-size:20px;font-weight:bold;color:#b91c1c;';\n    titulo.textContent = 'Escala de Serviço - CCI — ' + document.getElementById('mesPublicacao').textContent;\n    copia.appendChild(titulo);\n    const tabela = document.querySelector('#areaTabela table').cloneNode(true);\n    tabela.style.cssText = tabela.classList.contains('tabela-dia') ? 'width:780px;min-width:780px;border-collapse:collapse;' : 'width:max-content;min-width:max-content;border-collapse:collapse;';\n    tabela.querySelectorAll('.militar-com-detalhes').forEach(botao => {\n      const span = document.createElement('span');\n      span.innerHTML = botao.innerHTML;\n      span.querySelectorAll('.indicador-detalhes').forEach(el => el.remove());\n      botao.replaceWith(span);\n    });\n    copia.appendChild(tabela);\n    areaMedicao.appendChild(copia);\n    document.body.appendChild(areaMedicao);\n    const larguraPagina = Math.ceil(Math.max(copia.scrollWidth, tabela.scrollWidth));\n    const alturaPagina = Math.ceil(copia.scrollHeight);\n    const canvas = await html2canvas(copia, {\n      scale: 2, useCORS: true, scrollX: 0, scrollY: 0,\n      width: larguraPagina, height: alturaPagina,\n      windowWidth: larguraPagina, windowHeight: alturaPagina\n    });\n    const larguraPt = larguraPagina * 0.75;\n    const alturaPt = alturaPagina * 0.75;\n    const pdf = new window.jspdf.jsPDF({\n      unit: 'pt', format: [larguraPt, alturaPt],\n      orientation: larguraPt >= alturaPt ? 'landscape' : 'portrait', compress: true\n    });\n    pdf.addImage(canvas.toDataURL('image/jpeg', 0.98), 'JPEG', 0, 0, larguraPt, alturaPt);\n    pdf.save('Escala_CCI_' + (document.getElementById('seletorEscala').value || 'publicada') + (document.getElementById('seletorMilitar').value ? '_militar_' + (document.getElementById('seletorMilitar').selectedOptions[0]?.textContent || '').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 65) : (document.getElementById('seletorDia').value ? '_dia_' + document.getElementById('seletorDia').value.padStart(2, '0') : '')) + '.pdf');\n  } catch (erro) {\n    console.error('Erro ao gerar PDF:', erro);\n    alert('Não foi possível gerar o PDF. Verifique sua conexão e tente novamente.');\n  } finally {\n    areaMedicao.remove();\n    botao.disabled = false;\n    botao.textContent = rotulo;\n  }\n}\n\n\n\nasync function chamarApiPublica(funcao, params = {}) {\n  if (!window.parent || !window.parent.webLabConsultarPublicacoes) throw new Error('Visualizador de teste não conectado.');\n  return window.parent.webLabConsultarPublicacoes(funcao, params);\n}\n\nfunction obterMesAtual() {\n  const agora = new Date();\n  return `${agora.getFullYear()}-${String(agora.getMonth() + 1).padStart(2, '0')}`;\n}\n\nlet assinaturaPublicacoesAtual = '';\nlet verificacaoPublicacoesEmAndamento = false;\n\nfunction assinaturaDaListaPublicacoes(escalas) {\n  return JSON.stringify((Array.isArray(escalas) ? escalas : [])\n    .map(item => [String(item?.mesAno || ''), String(item?.publicadoEm || '')])\n    .sort((a, b) => a[0].localeCompare(b[0])));\n}\n\nfunction limparVisualizacaoSemPublicacao(texto = 'Nenhuma escala foi publicada até o momento.') {\n  publicacaoAtual = null;\n  const mensagem = document.getElementById('mensagem');\n  if (mensagem) {\n    mensagem.classList.remove('hidden');\n    mensagem.textContent = texto;\n  }\n  const seletorEscala = document.getElementById('seletorEscala');\n  if (seletorEscala) {\n    seletorEscala.innerHTML = '<option value=\"\">Nenhuma escala publicada</option>';\n    seletorEscala.value = '';\n    seletorEscala.disabled = true;\n  }\n  atualizarSeletorFuncoes(null);\n  atualizarSeletorDias(null);\n  atualizarSeletorMilitares(null);\n  document.getElementById('mesPublicacao').textContent = 'Escala ainda não publicada';\n  document.getElementById('ultimaAtualizacao').textContent = '';\n  document.getElementById('areaTabela')?.classList.add('hidden');\n  const cabecalho = document.getElementById('cabecalho');\n  if (cabecalho) cabecalho.innerHTML = '';\n  const corpo = document.getElementById('corpo');\n  if (corpo) corpo.innerHTML = '';\n  const legenda = document.getElementById('legendaCores');\n  if (legenda) legenda.innerHTML = '';\n}\n\nasync function carregarListaEscalasPublicadas(mesPreferido = '', resultadoPronto = null) {\n  const seletor = document.getElementById('seletorEscala');\n  const resultado = resultadoPronto || await chamarApiPublica('listarEscalasPublicadas');\n  assinaturaPublicacoesAtual = assinaturaDaListaPublicacoes(resultado?.escalas || []);\n  // Organiza os meses em ordem cronológica (do mais antigo ao mais recente).\n  const escalas = (Array.isArray(resultado?.escalas) ? resultado.escalas : [])\n    .filter(item => /^\\d{4}-\\d{2}$/.test(String(item?.mesAno || '')))\n    .sort((a, b) => a.mesAno.localeCompare(b.mesAno));\n\n  if (!escalas.length) {\n    limparVisualizacaoSemPublicacao();\n    return '';\n  }\n\n  seletor.disabled = false;\n  seletor.innerHTML = escalas.map(item =>\n    `<option value=\"${escaparHTML(item.mesAno)}\">${escaparHTML(formatarMesAno(item.mesAno))}</option>`\n  ).join('');\n\n  const mesesDisponiveis = new Set(escalas.map(item => item.mesAno));\n  const mesAtual = obterMesAtual();\n\n  // Na abertura, prioriza o mês atual. Ao atualizar, preserva a escolha do usuário.\n  // Se o mês atual não estiver publicado, mostra o mês publicado mais recente.\n  const escolhido =\n    (mesPreferido && mesesDisponiveis.has(mesPreferido) && mesPreferido) ||\n    (mesesDisponiveis.has(mesAtual) && mesAtual) ||\n    escalas[escalas.length - 1].mesAno;\n\n  seletor.value = escolhido;\n  return escolhido;\n}\n\nasync function carregarEscalaPublicada(mesAno = '') {\n  const mensagem = document.getElementById('mensagem');\n  const area = document.getElementById('areaTabela');\n  mensagem.classList.remove('hidden');\n  mensagem.textContent = 'Carregando escala...';\n  area.classList.add('hidden');\n\n  try {\n    const publicacao = await chamarApiPublica(\n      'carregarEscalaPublicada',\n      mesAno ? { mesAno } : {}\n    );\n\n    if (!publicacao?.publicada) {\n      limparVisualizacaoSemPublicacao();\n      return;\n    }\n\n    const seletor = document.getElementById('seletorEscala');\n    if (seletor && [...seletor.options].some(opcao => opcao.value === publicacao.mesAno)) {\n      seletor.value = publicacao.mesAno;\n    }\n\n    document.getElementById('mesPublicacao').textContent = formatarMesAno(publicacao.mesAno);\n    document.getElementById('ultimaAtualizacao').textContent =\n      'Última publicação deste mês: ' + new Date(publicacao.publicadoEm).toLocaleString('pt-BR');\n\n    publicacaoAtual = publicacao;\n    atualizarSeletorFuncoes(publicacao);\n    atualizarSeletorDias(publicacao);\n    atualizarSeletorMilitares(publicacao);\n    renderizarEscala(publicacao);\n    mensagem.classList.add('hidden');\n    area.classList.remove('hidden');\n  } catch (erro) {\n    console.error(erro);\n    mensagem.textContent = 'Não foi possível carregar a escala publicada. Tente novamente.';\n  }\n}\n\nasync function atualizarPaginaEscalas() {\n  const botao = document.getElementById('btnAtualizar');\n  const spinner = document.getElementById('spinnerAtualizar');\n  const texto = document.getElementById('textoBtnAtualizar');\n  if (botao?.disabled) return;\n  if (botao) botao.disabled = true;\n  if (spinner) spinner.classList.remove('hidden');\n  if (texto) texto.textContent = 'Carregando';\n  try {\n    const mesSelecionado = document.getElementById('seletorEscala')?.value || '';\n    const escolhido = await carregarListaEscalasPublicadas(mesSelecionado);\n    if (escolhido) await carregarEscalaPublicada(escolhido);\n    else limparVisualizacaoSemPublicacao();\n  } catch (erro) {\n    console.error(erro);\n    document.getElementById('mensagem').classList.remove('hidden');\n    document.getElementById('mensagem').textContent = 'Não foi possível atualizar a lista de escalas publicadas.';\n  } finally {\n    if (spinner) spinner.classList.add('hidden');\n    if (texto) texto.textContent = 'Atualizar';\n    if (botao) botao.disabled = false;\n  }\n}\n\nasync function verificarMudancasPublicacoes() {\n  if (document.hidden || verificacaoPublicacoesEmAndamento) return;\n  verificacaoPublicacoesEmAndamento = true;\n  try {\n    const resultado = await chamarApiPublica('listarEscalasPublicadas');\n    const escalas = (Array.isArray(resultado?.escalas) ? resultado.escalas : [])\n      .filter(item => /^\\d{4}-\\d{2}$/.test(String(item?.mesAno || '')))\n      .sort((a, b) => a.mesAno.localeCompare(b.mesAno));\n    const assinaturaNova = assinaturaDaListaPublicacoes(escalas);\n    if (assinaturaNova === assinaturaPublicacoesAtual) return;\n    const mesPreferido = document.getElementById('seletorEscala')?.value || '';\n    const escolhido = await carregarListaEscalasPublicadas(mesPreferido, { escalas });\n    if (escolhido) await carregarEscalaPublicada(escolhido);\n    else limparVisualizacaoSemPublicacao();\n  } catch (erro) {\n    console.warn('Não foi possível verificar alterações nas publicações neste ciclo.', erro);\n  } finally {\n    verificacaoPublicacoesEmAndamento = false;\n  }\n}\n\nfunction iniciarSincronizacaoPublicacoes() {\n  try {\n    const canal = new BroadcastChannel('sesci-publicacoes-cci');\n    canal.addEventListener('message', () => atualizarPaginaEscalas());\n  } catch (erro) {\n    console.debug('BroadcastChannel indisponível; atualização periódica ativa.', erro);\n  }\n  window.addEventListener('storage', evento => {\n    if (evento.key === 'sesci_publicacoes_cci_evento') atualizarPaginaEscalas();\n  });\n  window.addEventListener('message', evento => {\n    if (evento.data?.tipo === 'sesci-publicacoes-atualizadas') atualizarPaginaEscalas();\n  });\n  document.addEventListener('visibilitychange', () => {\n    if (!document.hidden) verificarMudancasPublicacoes();\n  });\n  window.addEventListener('focus', verificarMudancasPublicacoes);\n  // Detecta exclusões/publicações feitas em outros dispositivos sem exigir F5.\n  window.setInterval(verificarMudancasPublicacoes, 20000);\n}\n\nasync function iniciarVisualizacao() {\n  const mensagem = document.getElementById('mensagem');\n  try {\n    const escolhido = await carregarListaEscalasPublicadas();\n    if (escolhido) await carregarEscalaPublicada(escolhido);\n    else limparVisualizacaoSemPublicacao();\n  } catch (erro) {\n    console.error(erro);\n    mensagem.textContent = 'Não foi possível carregar as escalas publicadas.';\n  }\n}\n\nwindow.addEventListener('load', () => { iniciarVisualizacao(); iniciarSincronizacaoPublicacoes(); });\n<\/script>\n</body>\n</html>\n";
+    const WEB_LAB_VISUALIZAR_HTML = "<!DOCTYPE html>\n<html lang=\"pt-BR\">\n<head>\n  <meta charset=\"UTF-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n  <meta name=\"theme-color\" content=\"#b91c1c\">\n  <title>Escala de Serviço - CCI</title>\n  <script src=\"https://cdn.tailwindcss.com\"><\/script>\n  <style>\n    .tabela-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }\n    table { min-width: max-content; }\n    th, td { white-space: nowrap; }\n    .celula-militar { min-width: 150px; white-space: normal; }\n    .militar-nome { display: block; font-weight: 600; }\n    .militar-nome.escala-vermelha { color: #dc2626 !important; }\n    /* Cores da escala Web: troca #ccff00; militar puxado #fca5a5. */\n    .celula-militar[style*=\"#fca5a5\"] .militar-nome.escala-vermelha { color: #991b1b !important; }\n    .tabela-dia { min-width: 0; width: 100%; max-width: 780px; margin: 0 auto; }\n    .tabela-dia th, .tabela-dia td { white-space: normal; }\n    .tabela-dia .celula-militar { min-width: 0; }\n    .pdf-exportacao .tabela-dia { width: 780px; min-width: 780px; }\n    .pdf-exportacao .tabela-dia th, .pdf-exportacao .tabela-dia td { white-space: normal; }\n    .militar-saram { display: block; margin-top: 2px; font-size: 0.9em; font-weight: 400; color: #4b5563; }\n    /* A visualização permanece rolável; somente a cópia do PDF é expandida. */\n    .pdf-exportacao table { min-width: max-content; width: max-content; }\n    .pdf-exportacao th, .pdf-exportacao td { white-space: nowrap; }\n    .pdf-exportacao .celula-militar { white-space: normal; }\n\n\n    .militar-com-detalhes { display:inline-flex; flex-direction:column; align-items:center; gap:2px; width:100%; border-radius:5px; padding:3px; cursor:pointer; text-decoration:underline; text-decoration-style:dotted; text-underline-offset:3px; }\n    .militar-com-detalhes:focus-visible { outline:2px solid #2563eb; outline-offset:2px; }\n    .indicador-detalhes { font-size:10px; font-weight:600; color:#1e40af; text-decoration:none; }\n    #modalDetalhesEscala { position:fixed; inset:0; z-index:10000; background:rgba(15,23,42,.67); display:none; align-items:center; justify-content:center; padding:12px; }\n    #modalDetalhesEscala.aberto { display:flex; }\n    .conteudo-detalhes { width:min(620px,100%); max-height:88vh; overflow:auto; background:white; border-radius:12px; padding:18px; box-shadow:0 15px 40px #0004; }\n    .texto-detalhes { white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; line-height:1.5; }\n    @media print { #modalDetalhesEscala { display:none!important; } }\n  </style>\n  <script src=\"https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js\"><\/script>\n  <script src=\"https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js\"><\/script>\n<style>td[style*=\"#166534\"] *{color:#fff!important}</style></head>\n<body class=\"bg-gray-100 font-sans text-gray-800\">\n  <main class=\"mx-auto max-w-[1600px] p-3 md:p-6\">\n    <header class=\"mb-4 rounded-lg bg-white p-4 shadow-sm\">\n      <div class=\"flex flex-wrap items-center justify-between gap-3\">\n        <div>\n          <h1 class=\"text-xl font-bold text-red-700\">Escala de Serviço - CCI</h1>\n          <p id=\"mesPublicacao\" class=\"mt-1 text-sm font-semibold text-gray-700\">Carregando escala...</p>\n          <p id=\"ultimaAtualizacao\" class=\"mt-1 text-xs text-gray-500\"></p>\n        </div>\n        <div class=\"flex flex-wrap items-end gap-2\">\n          <label class=\"text-xs font-semibold text-gray-600\">\n            Escala\n            <select id=\"seletorEscala\" class=\"mt-1 min-w-[190px] rounded border border-gray-300 bg-white px-3 py-2 text-sm text-gray-800\"\n                    onchange=\"carregarEscalaPublicada(this.value)\">\n              <option value=\"\">Carregando...</option>\n            </select>\n          </label>\n          <label class=\"text-xs font-semibold text-gray-600\">\n            Exibir função\n            <select id=\"seletorFuncao\" class=\"mt-1 min-w-[190px] rounded border border-gray-300 bg-white px-3 py-2 text-sm text-gray-800\" onchange=\"filtrarFuncaoEscala()\" disabled>\n              <option value=\"\">Todas as funções</option>\n            </select>\n          </label>\n          <label class=\"text-xs font-semibold text-gray-600\">\n            Militar escalado\n            <select id=\"seletorMilitar\" class=\"mt-1 min-w-[210px] max-w-[270px] rounded border border-gray-300 bg-white px-3 py-2 text-sm text-gray-800\" onchange=\"filtrarMilitarEscala()\" disabled>\n              <option value=\"\">Todos os militares</option>\n            </select>\n          </label>\n          <label class=\"text-xs font-semibold text-gray-600\">\n            Dia da escala\n            <select id=\"seletorDia\" class=\"mt-1 min-w-[155px] rounded border border-gray-300 bg-white px-3 py-2 text-sm text-gray-800\" onchange=\"filtrarDiaEscala()\" disabled>\n              <option value=\"\">Mês completo</option>\n            </select>\n          </label>\n          <button id=\"btnImprimir\" type=\"button\" onclick=\"exportarPDF()\" class=\"inline-flex items-center justify-center rounded bg-gray-800 px-4 py-2 text-sm font-semibold text-white hover:bg-gray-700\">Gerar PDF</button>\n          <button id=\"btnAtualizar\" type=\"button\" onclick=\"atualizarPaginaEscalas()\" class=\"inline-flex min-w-[112px] items-center justify-center gap-2 rounded bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:cursor-wait disabled:opacity-70\">\n            <svg id=\"spinnerAtualizar\" class=\"hidden h-4 w-4 animate-spin\" viewBox=\"0 0 24 24\" fill=\"none\" aria-hidden=\"true\">\n              <circle class=\"opacity-25\" cx=\"12\" cy=\"12\" r=\"10\" stroke=\"currentColor\" stroke-width=\"4\"></circle>\n              <path class=\"opacity-75\" fill=\"currentColor\" d=\"M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z\"></path>\n            </svg>\n            <span id=\"textoBtnAtualizar\">Atualizar</span>\n          </button>\n        </div>\n      </div>\n      <div id=\"legendaCores\" class=\"mt-3 flex flex-wrap gap-2 text-xs\"></div>\n    </header>\n\n    <section class=\"rounded-lg bg-white p-3 shadow-sm md:p-5\">\n      <div id=\"mensagem\" class=\"py-10 text-center text-gray-500\">Carregando...</div>\n      <div id=\"areaTabela\" class=\"tabela-wrap hidden\">\n        <table class=\"w-full border-collapse border border-gray-300 text-xs\">\n          <thead><tr id=\"cabecalho\" class=\"bg-gray-800 text-white\"></tr></thead>\n          <tbody id=\"corpo\"></tbody>\n        </table>\n      </div>\n\n    </section>\n\n    <footer class=\"py-5 text-center text-xs text-gray-500\">🧪 LABORATÓRIO — PUBLICAÇÃO SIMULADA, NÃO DISPONÍVEL AO PÚBLICO</footer>\n  </main>\n\n\n  <div id=\"modalDetalhesEscala\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"tituloDetalhesEscala\" onclick=\"if(event.target===this)fecharDetalhesEscala()\">\n    <div class=\"conteudo-detalhes\">\n      <div class=\"flex items-start justify-between gap-3 mb-4\"><div><h2 id=\"tituloDetalhesEscala\" class=\"text-lg font-bold text-gray-900\">Detalhes do serviço</h2><p id=\"subtituloDetalhesEscala\" class=\"text-sm text-gray-600\"></p></div><button type=\"button\" class=\"rounded bg-gray-200 px-3 py-2 font-semibold\" onclick=\"fecharDetalhesEscala()\" aria-label=\"Fechar detalhes\">✕</button></div>\n      <div id=\"corpoDetalhesEscala\" class=\"space-y-4 text-sm\"></div>\n      <div class=\"mt-5 text-right\"><button type=\"button\" class=\"rounded bg-gray-800 px-4 py-2 text-white\" onclick=\"fecharDetalhesEscala()\">Fechar</button></div>\n    </div>\n  </div>\n\n<script>\nconst SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwX4H9ATieL04h7vZJ6taBdNbgDzB8CoPaHahRj7rAXyArRod3GKlAGoyHmq06KEqGaeA/exec';\n\nfunction escaparHTML(valor) {\n  return String(valor ?? '').replace(/[&<>'\"]/g, caractere => ({\n    '&': '&amp;', '<': '&lt;', '>': '&gt;', \"'\": '&#39;', '\"': '&quot;'\n  })[caractere]);\n}\n\nfunction formatarMesAno(mesAno) {\n  if (!/^\\d{4}-\\d{2}$/.test(String(mesAno || ''))) return '';\n  const [ano, mes] = mesAno.split('-').map(Number);\n  return new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric' })\n    .format(new Date(ano, mes - 1, 1))\n    .replace(/^./, letra => letra.toUpperCase());\n}\n\nfunction ehDiaVermelho(publicacao, ano, mes, dia) {\n  const dataISO = `${ano}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`;\n  if (Array.isArray(publicacao.diasVermelhos)) return publicacao.diasVermelhos.includes(dataISO);\n  const semana = new Date(ano, mes - 1, dia).getDay();\n  return semana === 0 || semana === 6;\n}\n\nfunction renderizarLegenda(publicacao) {\n  const mapa = new Map();\n  Object.values(publicacao.cores || {}).forEach(dia => {\n    Object.values(dia || {}).forEach(item => {\n      if (item?.cor && item?.legenda) mapa.set(`${item.cor}|${item.legenda}`, /puxad/i.test(item.legenda) ? {...item, cor: '#fca5a5'} : item);\n    });\n  });\n  document.getElementById('legendaCores').innerHTML = [...mapa.values()].map(item =>\n    `<span class=\"inline-flex items-center gap-1 rounded border bg-white px-2 py-1\"><span class=\"inline-block h-3 w-3 rounded border\" style=\"background:${escaparHTML(item.cor)}\"></span>${escaparHTML(item.legenda)}</span>`\n  ).join('');\n}\n\nlet publicacaoAtual = null;\n\nfunction atualizarSeletorFuncoes(publicacao) {\n  const seletor = document.getElementById('seletorFuncao');\n  const funcoes = (publicacao?.estrutura?.funcoes || []).filter((funcao, indice, lista) =>\n    lista.indexOf(funcao) === indice && Number(publicacao.estrutura?.vagas?.[funcao] || 0) > 0\n  );\n  seletor.innerHTML = '<option value=\"\">Todas as funções</option>' +\n    funcoes.map((funcao, indice) => `<option value=\"${indice + 1}\">${escaparHTML(funcao)}</option>`).join('');\n  seletor.disabled = !funcoes.length;\n  seletor.value = '';\n}\n\nfunction atualizarSeletorDias(publicacao) {\n  const seletor = document.getElementById('seletorDia');\n  const selecionado = seletor.value;\n  if (!publicacao?.mesAno) {\n    seletor.innerHTML = '<option value=\"\">Mês completo</option>';\n    seletor.disabled = true;\n    return;\n  }\n  const [ano, mes] = publicacao.mesAno.split('-').map(Number);\n  const qtd = new Date(ano, mes, 0).getDate();\n  const diasSemana = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];\n  seletor.innerHTML = '<option value=\"\">Mês completo</option>' +\n    Array.from({length: qtd}, (_, i) => {\n      const dia = i + 1;\n      return `<option value=\"${dia}\">${String(dia).padStart(2, '0')}/${String(mes).padStart(2, '0')} — ${diasSemana[new Date(ano, mes - 1, dia).getDay()]}</option>`;\n    }).join('');\n  seletor.value = [...seletor.options].some(o => o.value === selecionado) ? selecionado : '';\n  seletor.disabled = false;\n}\n\n// A lista considera apenas militares efetivamente escalados no mês publicado.\n// O SARAM identifica o militar quando disponível; publicações antigas usam o nome.\nfunction identificarMilitar(publicado) {\n  if (!publicado) return null;\n  const nome = String(typeof publicado === 'object' ? (publicado.nome || '') : publicado).trim();\n  const saram = String(typeof publicado === 'object' ? (publicado.saram || '') : '').trim();\n  if (!nome) return null;\n  const chave = saram ? 's:' + saram.replace(/\\D/g, '') : 'n:' + nome.toLocaleLowerCase('pt-BR').replace(/\\s+/g, ' ');\n  return { nome, saram, chave };\n}\n\nfunction atualizarSeletorMilitares(publicacao) {\n  const seletor = document.getElementById('seletorMilitar');\n  const anterior = seletor.value;\n  const indiceFuncao = Number(document.getElementById('seletorFuncao').value || 0);\n  const estrutura = publicacao?.estrutura || {funcoes: [], vagas: {}};\n  const funcoes = (estrutura.funcoes || []).filter((funcao, indice, lista) =>\n    lista.indexOf(funcao) === indice && Number(estrutura.vagas?.[funcao] || 0) > 0\n  );\n  const funcaoEscolhida = indiceFuncao > 0 ? funcoes[indiceFuncao - 1] : null;\n  const chavesPermitidas = new Set();\n  (funcaoEscolhida ? [funcaoEscolhida] : funcoes).forEach(funcao => {\n    const vagas = Number(estrutura.vagas?.[funcao] || 0);\n    for (let i = 1; i <= vagas; i++) chavesPermitidas.add(`${funcao} #${i}`);\n  });\n  const militares = new Map();\n  Object.values(publicacao?.dados || {}).forEach(dia => {\n    Object.entries(dia || {}).forEach(([chave, registro]) => {\n      if (!chavesPermitidas.has(chave)) return;\n      const militar = identificarMilitar(registro);\n      if (militar && !militares.has(militar.chave)) militares.set(militar.chave, militar);\n    });\n  });\n  const lista = [...militares.values()].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR', {sensitivity:'base'}));\n  seletor.innerHTML = '<option value=\"\">Todos os militares</option>' +\n    lista.map(m => `<option value=\"${escaparHTML(m.chave)}\">${escaparHTML(m.nome)}${m.saram ? ' — ' + escaparHTML(m.saram) : ''}</option>`).join('');\n  seletor.value = lista.some(m => m.chave === anterior) ? anterior : '';\n  seletor.disabled = !lista.length;\n}\n\nfunction filtrarMilitarEscala() {\n  if (publicacaoAtual) renderizarEscala(publicacaoAtual);\n}\n\nfunction filtrarDiaEscala() {\n  if (publicacaoAtual) renderizarEscala(publicacaoAtual);\n}\n\nfunction filtrarFuncaoEscala() {\n  if (publicacaoAtual) {\n    atualizarSeletorMilitares(publicacaoAtual);\n    renderizarEscala(publicacaoAtual);\n  }\n}\n\nfunction obterDetalhesPublicos(publicacao, dia, chave) {\n  const d = publicacao?.detalhes?.[dia]?.[chave];\n  return d && (d.alteracao?.texto || d.observacao?.texto) ? d : null;\n}\nfunction fecharDetalhesEscala() {\n  document.getElementById('modalDetalhesEscala')?.classList.remove('aberto');\n  document.body.style.overflow = '';\n}\nfunction abrirDetalhesEscala(dia, chaveCodificada) {\n  const chave = decodeURIComponent(chaveCodificada);\n  const detalhes = obterDetalhesPublicos(publicacaoAtual, dia, chave);\n  if (!detalhes) return;\n  const militar = identificarMilitar(publicacaoAtual?.dados?.[dia]?.[chave]);\n  document.getElementById('tituloDetalhesEscala').textContent = militar?.nome || 'Detalhes do serviço';\n  const [ano,mes] = (publicacaoAtual?.mesAno || '').split('-');\n  document.getElementById('subtituloDetalhesEscala').textContent = `${String(dia).padStart(2,'0')}/${mes}/${ano} · ${chave}`;\n  const blocos = [];\n  if (detalhes.alteracao?.texto) {\n    const rotulo = detalhes.alteracao.tipo === 'puxado' ? 'Militar puxado' : 'Troca de serviço';\n    blocos.push(`<section><h3 class=\"font-bold text-base mb-2\">${rotulo}</h3><div class=\"texto-detalhes rounded bg-gray-50 border p-3\">${escaparHTML(detalhes.alteracao.texto)}</div></section>`);\n  }\n  if (detalhes.observacao?.texto) {\n    blocos.push(`<section><h3 class=\"font-bold text-base mb-2\">Observação do escalante</h3><div class=\"texto-detalhes rounded bg-gray-50 border p-3\">${escaparHTML(detalhes.observacao.texto)}</div>${detalhes.observacao.legenda ? `<p class=\"mt-2 text-xs text-gray-600\">Legenda: ${escaparHTML(detalhes.observacao.legenda)}</p>` : ''}</section>`);\n  }\n  document.getElementById('corpoDetalhesEscala').innerHTML = blocos.join('');\n  document.getElementById('modalDetalhesEscala').classList.add('aberto');\n  document.body.style.overflow = 'hidden';\n  document.querySelector('#modalDetalhesEscala button')?.focus();\n}\ndocument.addEventListener('keydown', event => { if (event.key === 'Escape') fecharDetalhesEscala(); });\nfunction envolverIdentificacaoComDetalhes(publicacao, dia, chave, identificacao) {\n  if (!obterDetalhesPublicos(publicacao, dia, chave)) return identificacao;\n  return `<button type=\"button\" class=\"militar-com-detalhes\" title=\"Ver justificativa ou observação\" onclick=\"abrirDetalhesEscala(${Number(dia)}, '${encodeURIComponent(chave)}')\">${identificacao}<span class=\"indicador-detalhes\">ⓘ Ver detalhes</span></button>`;\n}\n\nfunction obterIdentificacaoMilitar(publicacao, dia, chave, vermelho) {\n  const publicado = publicacao.dados?.[dia]?.[chave] || '';\n  const nome = typeof publicado === 'object' ? (publicado.nome || '') : publicado;\n  const saram = typeof publicado === 'object' ? (publicado.saram || '') : '';\n  return nome\n    ? envolverIdentificacaoComDetalhes(publicacao, dia, chave, `<span class=\"militar-nome${vermelho ? ' escala-vermelha' : ''}\">${escaparHTML(nome)}</span>${saram ? `<span class=\"militar-saram\">SARAM: ${escaparHTML(saram)}</span>` : ''}`)\n    : '<span class=\"text-gray-400\">Não preenchido</span>';\n}\n\nfunction renderizarEscala(publicacao) {\n  const [ano, mes] = publicacao.mesAno.split('-').map(Number);\n  const diasNoMes = new Date(ano, mes, 0).getDate();\n  const estrutura = publicacao.estrutura || { funcoes: [], vagas: {} };\n  const colunas = [];\n  const militarSelecionado = document.getElementById('seletorMilitar').value;\n  const diaSelecionado = militarSelecionado ? 0 : Number(document.getElementById('seletorDia').value || 0);\n  const indiceSelecionado = diaSelecionado ? 0 : Number(document.getElementById('seletorFuncao').value || 0);\n  const seletorFuncao = document.getElementById('seletorFuncao');\n  seletorFuncao.disabled = !!diaSelecionado || !(publicacao.estrutura?.funcoes || []).length;\n  seletorFuncao.title = diaSelecionado ? 'A visualização por dia sempre exibe toda a equipe.' : ''; \n  const seletorDia = document.getElementById('seletorDia');\n  seletorDia.disabled = !!militarSelecionado;\n  seletorDia.title = militarSelecionado ? 'Para escolher um dia, selecione Todos os militares.' : '';\n  const funcoesDisponiveis = (estrutura.funcoes || []).filter((funcao, indice, lista) =>\n    lista.indexOf(funcao) === indice && Number(estrutura.vagas?.[funcao] || 0) > 0\n  );\n  const funcaoSelecionada = indiceSelecionado > 0 ? funcoesDisponiveis[indiceSelecionado - 1] : null;\n  (estrutura.funcoes || []).forEach(funcao => {\n    if (funcaoSelecionada && funcao !== funcaoSelecionada) return;\n    const qtd = Number(estrutura.vagas?.[funcao] || 0);\n    for (let i = 0; i < qtd; i++) colunas.push({ funcao, chave: `${funcao} #${i + 1}` });\n  });\n\n  const tabela = document.querySelector('#areaTabela table');\n  if (militarSelecionado) {\n    tabela.classList.add('tabela-dia');\n    document.getElementById('cabecalho').innerHTML = '<th class=\"border border-gray-300 p-3 text-center\">Dia</th><th class=\"border border-gray-300 p-3 text-left\">Função</th><th class=\"border border-gray-300 p-3 text-center\">Militar</th>';\n    const nomesDias = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];\n    const linhas = [];\n    for (let dia = 1; dia <= diasNoMes; dia++) {\n      const vermelho = ehDiaVermelho(publicacao, ano, mes, dia);\n      colunas.forEach(col => {\n        const militar = identificarMilitar(publicacao.dados?.[dia]?.[col.chave]);\n        if (!militar || militar.chave !== militarSelecionado) return;\n        const corInfo = publicacao.cores?.[dia]?.[col.chave];\n        const cor = /puxad/i.test(corInfo?.legenda || '') ? '#fca5a5' : (corInfo?.cor || '');\n        const estilo = cor ? ` style=\"background-color:${escaparHTML(cor)}\"` : '';\n        linhas.push(`<tr class=\"${vermelho ? 'bg-amber-50' : ''}\"><td class=\"border border-gray-300 p-3 text-center font-bold\">${String(dia).padStart(2, '0')}/${String(mes).padStart(2, '0')} (${nomesDias[new Date(ano, mes - 1, dia).getDay()]})</td><td class=\"border border-gray-300 p-3 font-semibold\">${escaparHTML(col.funcao)}</td><td class=\"celula-militar border border-gray-300 p-3 text-center\"${estilo}>${obterIdentificacaoMilitar(publicacao, dia, col.chave, vermelho)}</td></tr>`);\n      });\n    }\n    document.getElementById('corpo').innerHTML = linhas.length ? linhas.join('') : '<tr><td colspan=\"3\" class=\"p-6 text-center text-gray-500\">Nenhum serviço encontrado para este militar no mês.</td></tr>';\n    renderizarLegenda(publicacao);\n    return;\n  }\n  if (diaSelecionado >= 1 && diaSelecionado <= diasNoMes) {\n    tabela.classList.add('tabela-dia');\n    const vermelho = ehDiaVermelho(publicacao, ano, mes, diaSelecionado);\n    const diaSemana = ['Domingo', 'Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado'][new Date(ano, mes - 1, diaSelecionado).getDay()];\n    document.getElementById('cabecalho').innerHTML = `<th class=\"border border-gray-300 p-3 text-left\" style=\"width:38%\">Função</th><th class=\"border border-gray-300 p-3 text-center\">${escaparHTML(diaSemana)} — ${String(diaSelecionado).padStart(2, '0')}/${String(mes).padStart(2, '0')}/${ano}</th>`;\n    document.getElementById('corpo').innerHTML = colunas.map(col => {\n      const corOriginal = publicacao.cores?.[diaSelecionado]?.[col.chave]?.cor || '';\n      const cor = /puxad/i.test(publicacao.cores?.[diaSelecionado]?.[col.chave]?.legenda || '') ? '#fca5a5' : corOriginal;\n      const estilo = cor ? ` style=\"background-color:${escaparHTML(cor)}\"` : '';\n      return `<tr><td class=\"border border-gray-300 p-3 font-semibold\">${escaparHTML(col.funcao)}</td><td class=\"celula-militar border border-gray-300 p-3 text-center\"${estilo}>${obterIdentificacaoMilitar(publicacao, diaSelecionado, col.chave, vermelho)}</td></tr>`;\n    }).join('');\n    renderizarLegenda(publicacao);\n    return;\n  }\n  tabela.classList.remove('tabela-dia');\n  document.getElementById('cabecalho').innerHTML =\n    '<th class=\"border border-gray-300 p-2\">Dia</th><th class=\"border border-gray-300 p-2\">Sem.</th>' +\n    colunas.map(col => `<th class=\"border border-gray-300 p-2\">${escaparHTML(col.funcao)}</th>`).join('');\n\n  const nomesDias = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];\n  let html = '';\n  for (let dia = 1; dia <= diasNoMes; dia++) {\n    const vermelho = ehDiaVermelho(publicacao, ano, mes, dia);\n    html += `<tr class=\"${vermelho ? 'bg-amber-50' : ''}\">`;\n    html += `<td class=\"border p-2 text-center font-bold\">${dia}</td>`;\n    html += `<td class=\"border p-2 text-center font-semibold ${vermelho ? 'text-red-600' : 'text-gray-600'}\">${nomesDias[new Date(ano, mes - 1, dia).getDay()]}</td>`;\n    colunas.forEach(col => {\n      const militarPublicado = publicacao.dados?.[dia]?.[col.chave] || '';\n      // Compatibilidade com publicações antigas, que armazenavam apenas o nome.\n      const nome = typeof militarPublicado === 'object' ? (militarPublicado.nome || '') : militarPublicado;\n      const saram = typeof militarPublicado === 'object' ? (militarPublicado.saram || '') : '';\n      const corOriginal = publicacao.cores?.[dia]?.[col.chave]?.cor || '';\n      const cor = /puxad/i.test(publicacao.cores?.[dia]?.[col.chave]?.legenda || '') ? '#fca5a5' : corOriginal;\n      const estilo = cor ? ` style=\"background-color:${escaparHTML(cor)}\"` : '';\n      const identificacao = nome\n        ? `<span class=\"militar-nome${vermelho ? ' escala-vermelha' : ''}\">${escaparHTML(nome)}</span>${saram ? `<span class=\"militar-saram\">SARAM: ${escaparHTML(saram)}</span>` : ''}`\n        : '';\n      html += `<td class=\"celula-militar border p-2 text-center\"${estilo}>${envolverIdentificacaoComDetalhes(publicacao, dia, col.chave, identificacao)}</td>`;\n    });\n    html += '</tr>';\n  }\n  document.getElementById('corpo').innerHTML = html;\n  renderizarLegenda(publicacao);\n}\n\n// Mesmo método do index.html: uma página PDF dimensionada pela escala inteira.\nasync function exportarPDF() {\n  if (document.getElementById('areaTabela').classList.contains('hidden')) {\n    alert('Aguarde o carregamento da escala.');\n    return;\n  }\n  const botao = document.getElementById('btnImprimir');\n  const rotulo = botao.textContent;\n  botao.disabled = true;\n  botao.textContent = 'Gerando PDF...';\n  const areaMedicao = document.createElement('div');\n  areaMedicao.style.cssText = 'position:fixed;left:0;top:0;z-index:-1;pointer-events:none;overflow:visible;background:#fff;padding:0;';\n  try {\n    if (!window.html2canvas || !window.jspdf?.jsPDF) throw new Error('Bibliotecas de PDF indisponíveis.');\n    const copia = document.createElement('div');\n    copia.className = 'pdf-exportacao';\n    copia.style.cssText = 'display:inline-block;width:max-content;background:white;padding:0;margin:0;font-family:Arial,sans-serif;color:#1f2937;';\n    const titulo = document.createElement('div');\n    titulo.style.cssText = 'padding:8px 4px;font-size:20px;font-weight:bold;color:#b91c1c;';\n    titulo.textContent = 'Escala de Serviço - CCI — ' + document.getElementById('mesPublicacao').textContent;\n    copia.appendChild(titulo);\n    const tabela = document.querySelector('#areaTabela table').cloneNode(true);\n    tabela.style.cssText = tabela.classList.contains('tabela-dia') ? 'width:780px;min-width:780px;border-collapse:collapse;' : 'width:max-content;min-width:max-content;border-collapse:collapse;';\n    tabela.querySelectorAll('.militar-com-detalhes').forEach(botao => {\n      const span = document.createElement('span');\n      span.innerHTML = botao.innerHTML;\n      span.querySelectorAll('.indicador-detalhes').forEach(el => el.remove());\n      botao.replaceWith(span);\n    });\n    copia.appendChild(tabela);\n    areaMedicao.appendChild(copia);\n    document.body.appendChild(areaMedicao);\n    const larguraPagina = Math.ceil(Math.max(copia.scrollWidth, tabela.scrollWidth));\n    const alturaPagina = Math.ceil(copia.scrollHeight);\n    const canvas = await html2canvas(copia, {\n      scale: 2, useCORS: true, scrollX: 0, scrollY: 0,\n      width: larguraPagina, height: alturaPagina,\n      windowWidth: larguraPagina, windowHeight: alturaPagina\n    });\n    const larguraPt = larguraPagina * 0.75;\n    const alturaPt = alturaPagina * 0.75;\n    const pdf = new window.jspdf.jsPDF({\n      unit: 'pt', format: [larguraPt, alturaPt],\n      orientation: larguraPt >= alturaPt ? 'landscape' : 'portrait', compress: true\n    });\n    pdf.addImage(canvas.toDataURL('image/jpeg', 0.98), 'JPEG', 0, 0, larguraPt, alturaPt);\n    pdf.save('Escala_CCI_' + (document.getElementById('seletorEscala').value || 'publicada') + (document.getElementById('seletorMilitar').value ? '_militar_' + (document.getElementById('seletorMilitar').selectedOptions[0]?.textContent || '').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 65) : (document.getElementById('seletorDia').value ? '_dia_' + document.getElementById('seletorDia').value.padStart(2, '0') : '')) + '.pdf');\n  } catch (erro) {\n    console.error('Erro ao gerar PDF:', erro);\n    alert('Não foi possível gerar o PDF. Verifique sua conexão e tente novamente.');\n  } finally {\n    areaMedicao.remove();\n    botao.disabled = false;\n    botao.textContent = rotulo;\n  }\n}\n\n\n\nasync function chamarApiPublica(funcao, params = {}) {\n  if (!window.parent || !window.parent.webLabConsultarPublicacoes) throw new Error('Visualizador de teste não conectado.');\n  return window.parent.webLabConsultarPublicacoes(funcao, params);\n}\n\nfunction obterMesAtual() {\n  const agora = new Date();\n  return `${agora.getFullYear()}-${String(agora.getMonth() + 1).padStart(2, '0')}`;\n}\n\nlet assinaturaPublicacoesAtual = '';\nlet verificacaoPublicacoesEmAndamento = false;\n\nfunction assinaturaDaListaPublicacoes(escalas) {\n  return JSON.stringify((Array.isArray(escalas) ? escalas : [])\n    .map(item => [String(item?.mesAno || ''), String(item?.publicadoEm || '')])\n    .sort((a, b) => a[0].localeCompare(b[0])));\n}\n\nfunction limparVisualizacaoSemPublicacao(texto = 'Nenhuma escala foi publicada até o momento.') {\n  publicacaoAtual = null;\n  const mensagem = document.getElementById('mensagem');\n  if (mensagem) {\n    mensagem.classList.remove('hidden');\n    mensagem.textContent = texto;\n  }\n  const seletorEscala = document.getElementById('seletorEscala');\n  if (seletorEscala) {\n    seletorEscala.innerHTML = '<option value=\"\">Nenhuma escala publicada</option>';\n    seletorEscala.value = '';\n    seletorEscala.disabled = true;\n  }\n  atualizarSeletorFuncoes(null);\n  atualizarSeletorDias(null);\n  atualizarSeletorMilitares(null);\n  document.getElementById('mesPublicacao').textContent = 'Escala ainda não publicada';\n  document.getElementById('ultimaAtualizacao').textContent = '';\n  document.getElementById('areaTabela')?.classList.add('hidden');\n  const cabecalho = document.getElementById('cabecalho');\n  if (cabecalho) cabecalho.innerHTML = '';\n  const corpo = document.getElementById('corpo');\n  if (corpo) corpo.innerHTML = '';\n  const legenda = document.getElementById('legendaCores');\n  if (legenda) legenda.innerHTML = '';\n}\n\nasync function carregarListaEscalasPublicadas(mesPreferido = '', resultadoPronto = null) {\n  const seletor = document.getElementById('seletorEscala');\n  const resultado = resultadoPronto || await chamarApiPublica('listarEscalasPublicadas');\n  assinaturaPublicacoesAtual = assinaturaDaListaPublicacoes(resultado?.escalas || []);\n  // Organiza os meses em ordem cronológica (do mais antigo ao mais recente).\n  const escalas = (Array.isArray(resultado?.escalas) ? resultado.escalas : [])\n    .filter(item => /^\\d{4}-\\d{2}$/.test(String(item?.mesAno || '')))\n    .sort((a, b) => a.mesAno.localeCompare(b.mesAno));\n\n  if (!escalas.length) {\n    limparVisualizacaoSemPublicacao();\n    return '';\n  }\n\n  seletor.disabled = false;\n  seletor.innerHTML = escalas.map(item =>\n    `<option value=\"${escaparHTML(item.mesAno)}\">${escaparHTML(formatarMesAno(item.mesAno))}</option>`\n  ).join('');\n\n  const mesesDisponiveis = new Set(escalas.map(item => item.mesAno));\n  const mesAtual = obterMesAtual();\n\n  // Na abertura, prioriza o mês atual. Ao atualizar, preserva a escolha do usuário.\n  // Se o mês atual não estiver publicado, mostra o mês publicado mais recente.\n  const escolhido =\n    (mesPreferido && mesesDisponiveis.has(mesPreferido) && mesPreferido) ||\n    (mesesDisponiveis.has(mesAtual) && mesAtual) ||\n    escalas[escalas.length - 1].mesAno;\n\n  seletor.value = escolhido;\n  return escolhido;\n}\n\nasync function carregarEscalaPublicada(mesAno = '') {\n  const mensagem = document.getElementById('mensagem');\n  const area = document.getElementById('areaTabela');\n  mensagem.classList.remove('hidden');\n  mensagem.textContent = 'Carregando escala...';\n  area.classList.add('hidden');\n\n  try {\n    const publicacao = await chamarApiPublica(\n      'carregarEscalaPublicada',\n      mesAno ? { mesAno } : {}\n    );\n\n    if (!publicacao?.publicada) {\n      limparVisualizacaoSemPublicacao();\n      return;\n    }\n\n    const seletor = document.getElementById('seletorEscala');\n    if (seletor && [...seletor.options].some(opcao => opcao.value === publicacao.mesAno)) {\n      seletor.value = publicacao.mesAno;\n    }\n\n    document.getElementById('mesPublicacao').textContent = formatarMesAno(publicacao.mesAno);\n    document.getElementById('ultimaAtualizacao').textContent =\n      'Última publicação deste mês: ' + new Date(publicacao.publicadoEm).toLocaleString('pt-BR');\n\n    publicacaoAtual = publicacao;\n    atualizarSeletorFuncoes(publicacao);\n    atualizarSeletorDias(publicacao);\n    atualizarSeletorMilitares(publicacao);\n    renderizarEscala(publicacao);\n    mensagem.classList.add('hidden');\n    area.classList.remove('hidden');\n  } catch (erro) {\n    console.error(erro);\n    mensagem.textContent = 'Não foi possível carregar a escala publicada. Tente novamente.';\n  }\n}\n\nasync function atualizarPaginaEscalas() {\n  const botao = document.getElementById('btnAtualizar');\n  const spinner = document.getElementById('spinnerAtualizar');\n  const texto = document.getElementById('textoBtnAtualizar');\n  if (botao?.disabled) return;\n  if (botao) botao.disabled = true;\n  if (spinner) spinner.classList.remove('hidden');\n  if (texto) texto.textContent = 'Carregando';\n  try {\n    const mesSelecionado = document.getElementById('seletorEscala')?.value || '';\n    const escolhido = await carregarListaEscalasPublicadas(mesSelecionado);\n    if (escolhido) await carregarEscalaPublicada(escolhido);\n    else limparVisualizacaoSemPublicacao();\n  } catch (erro) {\n    console.error(erro);\n    document.getElementById('mensagem').classList.remove('hidden');\n    document.getElementById('mensagem').textContent = 'Não foi possível atualizar a lista de escalas publicadas.';\n  } finally {\n    if (spinner) spinner.classList.add('hidden');\n    if (texto) texto.textContent = 'Atualizar';\n    if (botao) botao.disabled = false;\n  }\n}\n\nasync function verificarMudancasPublicacoes() {\n  if (document.hidden || verificacaoPublicacoesEmAndamento) return;\n  verificacaoPublicacoesEmAndamento = true;\n  try {\n    const resultado = await chamarApiPublica('listarEscalasPublicadas');\n    const escalas = (Array.isArray(resultado?.escalas) ? resultado.escalas : [])\n      .filter(item => /^\\d{4}-\\d{2}$/.test(String(item?.mesAno || '')))\n      .sort((a, b) => a.mesAno.localeCompare(b.mesAno));\n    const assinaturaNova = assinaturaDaListaPublicacoes(escalas);\n    if (assinaturaNova === assinaturaPublicacoesAtual) return;\n    const mesPreferido = document.getElementById('seletorEscala')?.value || '';\n    const escolhido = await carregarListaEscalasPublicadas(mesPreferido, { escalas });\n    if (escolhido) await carregarEscalaPublicada(escolhido);\n    else limparVisualizacaoSemPublicacao();\n  } catch (erro) {\n    console.warn('Não foi possível verificar alterações nas publicações neste ciclo.', erro);\n  } finally {\n    verificacaoPublicacoesEmAndamento = false;\n  }\n}\n\nfunction iniciarSincronizacaoPublicacoes() {\n  try {\n    const canal = new BroadcastChannel('sesci-publicacoes-cci');\n    canal.addEventListener('message', () => atualizarPaginaEscalas());\n  } catch (erro) {\n    console.debug('BroadcastChannel indisponível; atualização periódica ativa.', erro);\n  }\n  window.addEventListener('storage', evento => {\n    if (evento.key === 'sesci_publicacoes_cci_evento') atualizarPaginaEscalas();\n  });\n  window.addEventListener('message', evento => {\n    if (evento.data?.tipo === 'sesci-publicacoes-atualizadas') atualizarPaginaEscalas();\n  });\n  document.addEventListener('visibilitychange', () => {\n    if (!document.hidden) verificarMudancasPublicacoes();\n  });\n  window.addEventListener('focus', verificarMudancasPublicacoes);\n  // Detecta exclusões/publicações feitas em outros dispositivos sem exigir F5.\n  window.setInterval(verificarMudancasPublicacoes, 20000);\n}\n\nasync function iniciarVisualizacao() {\n  const mensagem = document.getElementById('mensagem');\n  try {\n    const escolhido = await carregarListaEscalasPublicadas();\n    if (escolhido) await carregarEscalaPublicada(escolhido);\n    else limparVisualizacaoSemPublicacao();\n  } catch (erro) {\n    console.error(erro);\n    mensagem.textContent = 'Não foi possível carregar as escalas publicadas.';\n  }\n}\n\nwindow.addEventListener('load', () => { iniciarVisualizacao(); iniciarSincronizacaoPublicacoes(); });\n<\/script>\n</body>\n</html>\n";
 
     function webLabBloquearOperacao(nome){
       alert('MODO LABORATÓRIO: operação "'+nome+'" bloqueada. Nenhum dado foi enviado ao servidor.\nAs alterações de escala e cadastro devem ser testadas apenas na memória da página.');
@@ -5764,8 +5852,9 @@ async function sairDoSistema() {
       let temPuxado = false;
       const legendasObservacao = new Map();
 
-      Object.values(escala.alteracoesManuais || {}).forEach(linha => {
-        Object.values(linha || {}).forEach(alteracao => {
+      Object.entries(escala.alteracoesManuais || {}).forEach(([dia, linha]) => {
+        Object.entries(linha || {}).forEach(([chave, alteracao]) => {
+          if (obterCobertura(escala, dia, chave)) return;
           if (alteracao?.tipo === 'troca') temTroca = true;
           if (alteracao?.tipo === 'puxado') temPuxado = true;
         });
@@ -5778,6 +5867,7 @@ async function sairDoSistema() {
         });
       });
 
+      if (listarCoberturas(escala).length) adicionarItemLegenda(container, COR_COBERTURA, 'Militar de outra escala');
       if (temTroca) adicionarItemLegenda(container, '#ccff00', 'Militar trocou o serviço');
       if (temPuxado) adicionarItemLegenda(container, '#fca5a5', 'Militar foi puxado');
       legendasObservacao.forEach(observacao => {
@@ -5827,6 +5917,44 @@ async function sairDoSistema() {
 
     let militarEmPromocaoId = null;
 
+    // Habilitação: quais outras escalas este militar pode cobrir.
+    let militarCoberturaId = null;
+
+    function abrirModalCobertura(id) {
+      const militar = estado.militares.find(item => item.id === id);
+      if (!militar) return;
+      const outras = estado.funcoes.filter(funcao => funcao !== militar.funcao);
+      if (!outras.length) return alert('Não há outra função cadastrada.');
+      militarCoberturaId = id;
+      document.getElementById('descricaoCobertura').textContent = `${militar.nome} (${militar.saram}) - função: ${militar.funcao}`;
+      document.getElementById('listaFuncoesCobertura').innerHTML = outras.map(funcao => `
+        <label class="flex items-center gap-2 rounded border p-2 text-sm">
+          <input type="checkbox" name="funcaoCobertura" value="${escaparHTML(funcao)}" ${(militar.funcoesCobertura || []).includes(funcao) ? 'checked' : ''}>
+          <span>${escaparHTML(funcao)}</span>
+        </label>`).join('');
+      const modal = document.getElementById('modalCobertura');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function fecharModalCobertura() {
+      const modal = document.getElementById('modalCobertura');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+      militarCoberturaId = null;
+    }
+
+    async function salvarCoberturaMilitar() {
+      const militar = estado.militares.find(item => item.id === militarCoberturaId);
+      if (!militar || !podeEditarSistema()) return fecharModalCobertura();
+      const anterior = militar.funcoesCobertura;
+      militar.funcoesCobertura = [...document.querySelectorAll('input[name="funcaoCobertura"]:checked')].map(item => item.value);
+      fecharModalCobertura();
+      if (!await salvarEstado()) militar.funcoesCobertura = anterior;
+      renderizarMilitares();
+      if (estado.escala?.dados) renderizarTabelaEscala();
+    }
+
     function promoverMilitar(id) {
       const militar = estado.militares.find(item => item.id === id);
       if (!militar || militar.ativo === false) return;
@@ -5867,6 +5995,7 @@ async function sairDoSistema() {
         .reduce((maior, item) => Math.max(maior, item.ordem ?? -1), -1);
       definirContagemInicialFuncao(militar, novaFuncao, obterContagemMajoritariaAcumuladaFuncao(novaFuncao, militar.id));
       militar.funcao = novaFuncao;
+      militar.funcoesCobertura = (militar.funcoesCobertura || []).filter(funcao => funcao !== novaFuncao);
       militar.ordem = maiorOrdem + 1;
       salvarEstado();
       renderizarMilitares();
@@ -5931,13 +6060,14 @@ async function sairDoSistema() {
         <tr class="border-b hover:bg-gray-50">
           <td class="p-2 font-medium">${escaparHTML(m.nome)}</td>
           <td class="p-2 text-gray-600">${escaparHTML(m.saram)}</td>
-          <td class="p-2"><span class="bg-gray-200 text-gray-800 text-xs px-2 py-1 rounded">${escaparHTML(m.funcao)}</span></td>
+          <td class="p-2"><span class="bg-gray-200 text-gray-800 text-xs px-2 py-1 rounded">${escaparHTML(m.funcao)}</span>${(m.funcoesCobertura || []).length ? `<div class="mt-1 text-xs text-green-700">Também cobre: ${escaparHTML(m.funcoesCobertura.join(', '))}</div>` : ''}</td>
           <td class="p-2 text-sm">${indice + 1} <span class="text-xs text-gray-500">(mais antigo primeiro)</span></td>
           <td class="p-2 text-right">
             ${podeEditarSistema() ? `<button type="button" data-militar-id="${escaparHTML(m.id)}" onclick="editarNomeMilitar(this.dataset.militarId)" class="text-indigo-700 hover:underline text-xs mr-2">Editar nome</button>` : ''}
             <button data-militar-id="${escaparHTML(m.id)}" onclick="moverMilitar(this.dataset.militarId, -1)" ${indice === 0 ? 'disabled' : ''} class="text-blue-600 hover:underline text-xs mr-2 disabled:text-gray-300">↑</button>
             <button data-militar-id="${escaparHTML(m.id)}" onclick="moverMilitar(this.dataset.militarId, 1)" ${indice === militaresDaFuncao.length - 1 ? 'disabled' : ''} class="text-blue-600 hover:underline text-xs mr-2 disabled:text-gray-300">↓</button>
             <button data-militar-id="${escaparHTML(m.id)}" onclick="promoverMilitar(this.dataset.militarId)" class="text-green-600 hover:underline text-xs mr-2">Promover</button>
+            <button data-militar-id="${escaparHTML(m.id)}" onclick="abrirModalCobertura(this.dataset.militarId)" class="text-green-700 hover:underline text-xs mr-2">Também cobre</button>
             <button data-militar-id="${escaparHTML(m.id)}" onclick="removerMilitar(this.dataset.militarId)" class="text-red-600 hover:underline text-xs mr-2">Inativar</button>
           </td>
         </tr>`;
@@ -6037,6 +6167,9 @@ async function sairDoSistema() {
       estado.funcoes = estado.funcoes.filter(item => item !== funcao);
       delete estado.vagas[funcao];
       delete estado.regrasEscala?.[funcao];
+      estado.militares.forEach(militar => {
+        if (militar.funcoesCobertura) militar.funcoesCobertura = militar.funcoesCobertura.filter(item => item !== funcao);
+      });
       salvarEstado();
       renderizarFuncoes();
       renderizarSelectFuncoes();
@@ -7517,7 +7650,7 @@ if (
       };
 
       (funcoes || []).forEach(funcao => {
-        const escalaFuncao = obterEscalaAnterior(mesAno, funcao);
+        const escalaFuncao = obterEscalaParaRotacao(obterEscalaAnterior(mesAno, funcao));
         const escalaEstadoFuncao = obterEscalaAnteriorComEstadoFuncao(mesAno, funcao);
         if (!escalaFuncao && !escalaEstadoFuncao) return;
 
@@ -7587,7 +7720,7 @@ if (
       if (!escala || !funcao) return false;
       const camposPorVaga = [
         'dados', 'dadosAutomaticos', 'estadoRotacaoAutomatico', 'justificativas',
-        'alteracoesManuais', 'substituicoes', 'adiantamentosAutomaticos', 'ordemTrocaManual'
+        'alteracoesManuais', 'coberturas', 'substituicoes', 'adiantamentosAutomaticos', 'ordemTrocaManual'
       ];
       camposPorVaga.forEach(campo => {
         const dias = escala[campo];
@@ -7830,6 +7963,7 @@ if (
             escala.dados[dia][chave] = '';
             if (escala.justificativas?.[dia]) delete escala.justificativas[dia][chave];
             if (escala.alteracoesManuais?.[dia]) delete escala.alteracoesManuais[dia][chave];
+            if (escala.coberturas?.[dia]) delete escala.coberturas[dia][chave];
             if (escala.substituicoes?.[dia]) delete escala.substituicoes[dia][chave];
             if (escala.adiantamentosAutomaticos?.[dia]) delete escala.adiantamentosAutomaticos[dia][chave];
             if (escala.dadosAutomaticos?.[dia]) delete escala.dadosAutomaticos[dia][chave];
@@ -8074,6 +8208,7 @@ try {
       let ordemTrocaManual = {};
       let lastrosIndisponibilidade = {};
       let alteracoesManuais = {};
+      let coberturas = {};
       const estruturaGerada = { funcoes: [...estado.funcoes], vagas: { ...estado.vagas } };
       const diasVermelhos = [];
       const coresDias = {};
@@ -8301,6 +8436,25 @@ try {
         });
       }
 
+      // COBERTURAS QUE FICAM — vagas de outra escala, feitas à mão, que esta geração
+      // não vai recriar. Quem as tirou não pode ser escalado junto nem sem descanso na
+      // própria função, e o quadrinho dele já entra na conta.
+      const coberturasPreservadas = listarCoberturas(escalaExistenteAntesGeracao).filter(({ dia, chave }) =>
+        !(funcoesAlvoGeracao.includes(obterFuncaoDaChave(chave)) && dia >= diaInicioGeracao && dia <= diaFimGeracao)
+      ).map(item => {
+        const data = new Date(ano, mes - 1, item.dia);
+        const funcaoVaga = obterFuncaoDaChave(item.chave);
+        return {
+          ...item,
+          militarId: item.cobertura.militarId,
+          funcaoOrigem: item.cobertura.funcaoOrigem,
+          tempo: data.getTime(),
+          vermelho: escalaTemDiaVermelho(escalaExistenteAntesGeracao, data, item.dia),
+          regrasDescansoPreservado: obterRegrasDescansoPreservadasDaEscala(escalaExistenteAntesGeracao, funcaoVaga)
+        };
+      });
+      const escalaPrefixoRotacao = obterEscalaParaRotacao(escalaExistenteAntesGeracao);
+
       // Mapeia posições/colunas por função
       let colunasVagas = [];
       estruturaGerada.funcoes.forEach(f => {
@@ -8337,6 +8491,15 @@ try {
         tiposUsadosPorDia[dia] = {};
         ordemTrocaManual[dia] = {};
         lastrosIndisponibilidade[dia] = [];
+        coberturasPreservadas.filter(item => item.dia === dia).forEach(item => {
+          const contagemOrigem = contagemSeparadaGeracao[item.militarId]?.[item.funcaoOrigem];
+          if (contagemOrigem) garantirCorNaContagem(contagemOrigem, corServico).quadrinhos++;
+          const anual = contagemAnoGeracao[item.militarId];
+          if (anual) {
+            anual[item.funcaoOrigem] ||= { preto: 0, vermelho: 0 };
+            anual[item.funcaoOrigem][corServico] = (anual[item.funcaoOrigem][corServico] || 0) + 1;
+          }
+        });
 
         colunasVagas.forEach(col => {
           // Em regeneracao parcial, o periodo anterior ao inicio escolhido e
@@ -8345,6 +8508,8 @@ try {
           const reproduzirPrefixo = (!funcaoGeracao || funcaoGeracao === col.funcao)
             && dia < diaInicioGeracao
             && escalaExistenteAntesGeracao?.dados;
+          // Vaga já coberta por alguém de fora: aqui passa só a vez do substituído na fila.
+          const vagaCobertaPrefixo = Boolean(reproduzirPrefixo && obterCobertura(escalaExistenteAntesGeracao, dia, col.chave));
           const tipoFuncaoConfigurado = tiposEscala[col.funcao] || 'corrida';
           const militarEstaIndisponivel = militarId =>
             !reproduzirPrefixo
@@ -8516,7 +8681,7 @@ try {
               const dataHist = new Date(anoHist, mesHist - 1, Number(diaHist));
               if (!escalaTemDiaVermelho(escalaHistorica, dataHist, Number(diaHist))) return;
               Object.entries(vagasHist || {}).forEach(([chaveHist, idHist]) => {
-                if (chaveHist.replace(/ #\d+$/, '') !== col.funcao || !idHist) return;
+                if (obterFuncaoContagem(escalaHistorica, diaHist, chaveHist) !== col.funcao || !idHist) return;
                 sequenciaVermelhaFuncaoGeracao.push({ tempo: dataHist.getTime(), militarId: idHist });
               });
             });
@@ -8537,6 +8702,8 @@ try {
             lista.filter(servico => servico.vermelho && servico.tempo > dataObj.getTime())
               .forEach(servico => sequenciaVermelhaFuncaoGeracao.push({ tempo: servico.tempo, militarId: militarReservaId }));
           });
+          coberturasPreservadas.filter(item => item.vermelho && item.dia !== dia && item.funcaoOrigem === col.funcao)
+            .forEach(item => sequenciaVermelhaFuncaoGeracao.push({ tempo: item.tempo, militarId: item.militarId }));
           const obterAvaliacaoCentralGeracao = militar => {
             const ultimosServicos = historicoServicos[militar.id] || [];
             const servicosParaMotor = ultimosServicos.map(diaServico => {
@@ -8579,6 +8746,15 @@ try {
               }
             });
 
+            coberturasPreservadas.filter(item => item.militarId === militar.id && item.dia !== dia).forEach(item => {
+              if (servicosParaMotor.some(servico => servico.tempo === item.tempo)) return;
+              servicosParaMotor.push({
+                tempo: item.tempo,
+                vermelho: item.vermelho,
+                ...(item.dia > dia && item.regrasDescansoPreservado ? { regrasDescansoPreservado: item.regrasDescansoPreservado } : {})
+              });
+            });
+
             const ultimaDataServico = ultimaDataServicoPorMilitar[militar.id];
             if (ultimaDataServico !== undefined && !servicosParaMotor.some(s => s.tempo === ultimaDataServico)) {
               servicosParaMotor.push({
@@ -8595,7 +8771,10 @@ try {
               tipoFuncao,
               classificacaoDiaOverride: corServico,
               servicosMilitar: servicosParaMotor,
-              idsJaEscaladosNoDia: Object.values(novaEscala[dia]).filter(Boolean),
+              idsJaEscaladosNoDia: [
+                ...Object.values(novaEscala[dia]).filter(Boolean),
+                ...coberturasPreservadas.filter(item => item.dia === dia).map(item => item.militarId)
+              ],
               ignorarIndisponibilidade: true,
               verificarVermelhoConsecutivo: aplicarRegraVermelha,
               sequenciaVermelhaFuncao: sequenciaVermelhaFuncaoGeracao
@@ -8835,6 +9014,10 @@ try {
 
           let excecaoVermelhaConsecutiva = false;
           let excecaoCorConsecutiva = false;
+          // Só ficam verdadeiras quando o escalante respondeu à pergunta (entram na justificativa).
+          let excecaoCorConfirmadaPeloEscalante = false;
+          let excecaoVermelhaConfirmadaPeloEscalante = false;
+          let descansoReduzidoConfirmadoPeloEscalante = false;
           const regraCorAtual = garantirRegrasCorServico(corServico);
           if (tipoFuncao === 'semanaFimSemana' && corServico !== 'vermelho' && regraCorAtual.evitarConsecutivos) {
             const candidatosSemRepetirCor = candidatos.filter(m => !obterUltimoMilitarDaCorAntes(m.id, col.funcao, corServico, dataObj, novaEscala, mesAno));
@@ -8844,7 +9027,10 @@ try {
               candidatos = candidatosSemRepetirCor;
             } else if (candidatos.length > 0) {
               const autorizar = regraCorAtual.confirmarExcecao === false || confirm(`Não há candidato para ${dia}/${String(mes).padStart(2,'0')} sem repetir consecutivamente a cor ${obterCorServicoPorId(corServico).nome} na função ${col.funcao}. Deseja abrir uma exceção somente para esta vaga?`);
-              if (autorizar) excecaoCorConsecutiva = true;
+              if (autorizar) {
+                excecaoCorConsecutiva = true;
+                excecaoCorConfirmadaPeloEscalante = regraCorAtual.confirmarExcecao !== false;
+              }
               else candidatos = [];
             }
           }
@@ -8935,6 +9121,7 @@ try {
               const autorizarVermelho = confirm(`Não há candidato para ${dia}/${String(mes).padStart(2,'0')} sem quebrar a regra de vermelhos consecutivos na função ${col.funcao}. Deseja abrir uma exceção somente para esta vaga?`);
               candidatos = autorizarVermelho ? candidatosComVermelhaConsecutiva : [];
               excecaoVermelhaConsecutiva = autorizarVermelho;
+              excecaoVermelhaConfirmadaPeloEscalante = autorizarVermelho;
             }
           }
 
@@ -8975,7 +9162,7 @@ try {
           }
 
           if (reproduzirPrefixo) {
-            const militarPrefixoId = escalaExistenteAntesGeracao.dados?.[dia]?.[col.chave] || '';
+            const militarPrefixoId = escalaPrefixoRotacao.dados?.[dia]?.[col.chave] || '';
             const militarPrefixo = estado.militares.find(m => m.id === militarPrefixoId);
             candidatos = militarPrefixo ? [militarPrefixo] : [];
           }
@@ -9011,6 +9198,7 @@ try {
               )
             );
             if (autorizarDescansoReduzido) {
+              descansoReduzidoConfirmadoPeloEscalante = regrasDescansoFuncao.descanso?.reduzido?.exigirConfirmacao !== false;
               candidatos = candidatosComIntervaloReduzido;
               excecaoVermelhaConsecutiva = aplicarRegraVermelha
                 && candidatos.some(m => ultimoServicoFoiVermelhoPorMilitar[m.id]);
@@ -9104,7 +9292,7 @@ try {
             };
             const escolhido = candidatos[0];
             novaEscala[dia][col.chave] = escolhido.id;
-            if (contagemSeparadaGeracao[escolhido.id]?.[col.funcao]) {
+            if (!vagaCobertaPrefixo && contagemSeparadaGeracao[escolhido.id]?.[col.funcao]) {
               garantirCorNaContagem(contagemSeparadaGeracao[escolhido.id][col.funcao], tipoContagemJustica).quadrinhos++;
             }
             // Uma escolha por quadrinhos é uma correção de equilíbrio, não
@@ -9301,15 +9489,19 @@ try {
             }
             ultimoEventoPorMilitar[`${escolhido.id}:${chaveRotacao}`] = eventoRotacao;
             ultimaDataEventoRotacaoPorMilitar[`${escolhido.id}:${chaveRotacao}`] = dataObj.getTime();
-            ultimaDataServicoPorMilitar[escolhido.id] = dataObj.getTime();
-            ultimoServicoFoiVermelhoPorMilitar[escolhido.id] = servicoVermelho;
-            ultimoMilitarPorFuncaoECor[`${col.funcao}:${corServico}`] = escolhido.id;
-            if (!contagemAnoGeracao[escolhido.id][col.funcao]) {
-              contagemAnoGeracao[escolhido.id][col.funcao] = { preto: 0, vermelho: 0 };
+            if (!vagaCobertaPrefixo) {
+              ultimaDataServicoPorMilitar[escolhido.id] = dataObj.getTime();
+              ultimoServicoFoiVermelhoPorMilitar[escolhido.id] = servicoVermelho;
             }
-            contagemAnoGeracao[escolhido.id][col.funcao][corServico] = (contagemAnoGeracao[escolhido.id][col.funcao][corServico] || 0) + 1;
-            historicoServicos[escolhido.id].push(dia);
-            diasDaSemanaServico[escolhido.id][diaSemana] = (diasDaSemanaServico[escolhido.id][diaSemana] || 0) + 1;
+            ultimoMilitarPorFuncaoECor[`${col.funcao}:${corServico}`] = escolhido.id;
+            if (!vagaCobertaPrefixo) {
+              if (!contagemAnoGeracao[escolhido.id][col.funcao]) {
+                contagemAnoGeracao[escolhido.id][col.funcao] = { preto: 0, vermelho: 0 };
+              }
+              contagemAnoGeracao[escolhido.id][col.funcao][corServico] = (contagemAnoGeracao[escolhido.id][col.funcao][corServico] || 0) + 1;
+              historicoServicos[escolhido.id].push(dia);
+              diasDaSemanaServico[escolhido.id][diaSemana] = (diasDaSemanaServico[escolhido.id][diaSemana] || 0) + 1;
+            }
           } else {
             novaEscala[dia][col.chave] = ''; // Vaga não preenchida por falta de efetivo
           }
@@ -9436,6 +9628,7 @@ escalaBase.alteracoesManuais[dia] ||= {};
 // Portanto, uma alteração manual antiga desta própria célula
 // não deve continuar marcada.
 delete escalaBase.alteracoesManuais[dia][chave];
+if (escalaBase.coberturas?.[dia]) delete escalaBase.coberturas[dia][chave];
           });
 
           funcoesGeradas.forEach(funcao => {
@@ -9475,6 +9668,7 @@ delete escalaBase.alteracoesManuais[dia][chave];
         tiposUsadosPorDia = escalaBase.tiposUsadosPorDia;
         lastrosIndisponibilidade = escalaBase.lastrosIndisponibilidade;
         alteracoesManuais = escalaBase.alteracoesManuais;
+        coberturas = escalaBase.coberturas || {};
       }
 
       estado.escala = {
@@ -9490,6 +9684,7 @@ delete escalaBase.alteracoesManuais[dia][chave];
   ordemTrocaManual,
   lastrosIndisponibilidade,
   alteracoesManuais,
+  coberturas,
   estrutura: estruturaGerada,
   diasVermelhos,
   coresDias,
@@ -9561,7 +9756,7 @@ if (funcoesManuaisProtegidas.size > 0 && escalaExistenteAntesGeracao?.dados) {
 
       estado.escala.dados[dia][chave] = dadosAnterioresDia[chave];
 
-      ['justificativas', 'alteracoesManuais', 'substituicoes', 'adiantamentosAutomaticos'].forEach(campo => {
+      ['justificativas', 'alteracoesManuais', 'coberturas', 'substituicoes', 'adiantamentosAutomaticos'].forEach(campo => {
         estado.escala[campo] ||= {};
         estado.escala[campo][dia] ||= {};
         const anterior = escalaExistenteAntesGeracao[campo]?.[dia]?.[chave];
@@ -9576,7 +9771,7 @@ if (funcoesManuaisProtegidas.size > 0 && escalaExistenteAntesGeracao?.dados) {
       if (!funcoesManuaisProtegidas.has(funcaoDaChave)) return;
       if (!(chave in dadosAnterioresDia)) {
         delete estado.escala.dados[dia][chave];
-        ['justificativas', 'alteracoesManuais', 'substituicoes', 'adiantamentosAutomaticos'].forEach(campo => {
+        ['justificativas', 'alteracoesManuais', 'coberturas', 'substituicoes', 'adiantamentosAutomaticos'].forEach(campo => {
           if (estado.escala[campo]?.[dia]) delete estado.escala[campo][dia][chave];
         });
       }
@@ -9737,6 +9932,8 @@ if (salvou) {
     // RENDERIZAÇÃO E EDIÇÃO MANUAL DA TABELA
     function recalcularCompensacoesRotacaoDaEscala(escala) {
       if (!escala?.dados || !escala.mesAno) return {};
+      const escalaReal = escala;
+      escala = obterEscalaParaRotacao(escalaReal);
 
       const [ano, mes] = escala.mesAno.split('-').map(Number);
       const tiposEscala = obterTiposEscalaDaEscala(escala);
@@ -9907,6 +10104,10 @@ if (salvou) {
         const servicoVermelho = corServico === 'vermelho';
         escalaParcial[dia] = {};
         escalaParcialReferencia[dia] = {};
+        listarCoberturas(escalaReal).filter(item => item.dia === dia).forEach(({ cobertura }) => {
+          const contagemOrigem = contagemSeparadaRecalculo[cobertura.militarId]?.[cobertura.funcaoOrigem];
+          if (contagemOrigem) garantirCorNaContagem(contagemOrigem, corServico).quadrinhos++;
+        });
 
         colunasVagas.forEach(col => {
           const tipoFuncao = escala.tiposUsadosPorDia?.[dia]?.[col.funcao] || tiposEscala[col.funcao] || 'corrida';
@@ -10018,7 +10219,7 @@ if (salvou) {
                 const dataHist = new Date(anoHist, mesHist - 1, Number(diaHist));
                 if (!escalaTemDiaVermelho(escalaHistorica, dataHist, Number(diaHist))) return;
                 Object.entries(vagasHist || {}).forEach(([chaveHist, idHist]) => {
-                  if (chaveHist.replace(/ #\d+$/, '') !== col.funcao || !idHist) return;
+                  if (obterFuncaoContagem(escalaHistorica, diaHist, chaveHist) !== col.funcao || !idHist) return;
                   sequenciaVermelhaFuncao.push({ tempo: dataHist.getTime(), militarId: idHist });
                 });
               });
@@ -10300,7 +10501,7 @@ if (salvou) {
             ultimoMilitarPorRotacao[`${col.funcao}:todos`] = escolhido.id;
           }
           // Estado REAL: a célula efetivamente gravada altera os acumulados reais.
-          if (contagemSeparadaRecalculo[escolhido.id]?.[col.funcao]) {
+          if (!obterCobertura(escalaReal, dia, col.chave) && contagemSeparadaRecalculo[escolhido.id]?.[col.funcao]) {
             garantirCorNaContagem(contagemSeparadaRecalculo[escolhido.id][col.funcao], corServico).quadrinhos++;
           }
           // Estado de REFERÊNCIA: avança com quem o motor automático esperava nesta vaga.
@@ -10376,7 +10577,7 @@ if (salvou) {
           pendente: pendenciasRotacao[chave] || null
         };
       });
-      escala.rastreioCompensacoesRotacao = rastreioCompensacoes;
+      escalaReal.rastreioCompensacoesRotacao = rastreioCompensacoes;
       return compensacoesRotacao;
     }
 
@@ -10405,6 +10606,11 @@ if (salvou) {
           cores[dia] ||= {};
           cores[dia][chave] = { cor: obs.cor, legenda: String(obs.legenda || '') };
         });
+      });
+      // Militar de outra escala: verde-escuro, acima de qualquer outra cor da célula.
+      listarCoberturas(escala).forEach(({ dia, chave }) => {
+        cores[dia] ||= {};
+        cores[dia][chave] = { cor: COR_COBERTURA, legenda: 'Militar de outra escala' };
       });
       Object.entries(escala.alteracoesManuais || {}).forEach(([dia, alteracoesDia]) => {
         Object.entries(alteracoesDia || {}).forEach(([chave, alteracao]) => {
@@ -10685,9 +10891,10 @@ cabecalho.innerHTML = `
           const corObservacaoValida = CORES_OBSERVACAO_PERMITIDAS.includes(observacaoCelula?.cor)
             ? observacaoCelula.cor
             : '';
-          const corFundoCelula = corObservacaoValida || corAlteracaoManual;
+          const coberturaCelula = obterCobertura(estado.escala, dia, col.chave);
+          const corFundoCelula = coberturaCelula ? COR_COBERTURA : (corObservacaoValida || corAlteracaoManual);
           const estiloFundoCelula = corFundoCelula
-            ? ` style="background-color: ${escaparHTML(corFundoCelula)};"`
+            ? ` style="background-color: ${escaparHTML(corFundoCelula)};${coberturaCelula ? ' color: #ffffff;' : ''}"`
             : '';
           
           // Dropdown de edicao manual na ordem esperada da rotacao daquele dia
@@ -10868,15 +11075,27 @@ const opcoes = militaresOrdenadosTroca
     return `<option value="${escaparHTML(m.id)}">${escaparHTML(m.nome)} (${escaparHTML(m.saram)})${m.ativo === false ? ' - inativo' : ''}${escaparHTML(situacao)}</option>`;
   })
   .join('');
+          const militaresDeFora = podeEditarSistema()
+            ? estado.militares.filter(m => m.funcao !== col.funcao && m.ativo !== false && m.id !== militarIdEscalado
+                && militarPodeCobrir(m, col.funcao)
+                && (exibirIndisponiveisCandidatosEscala || !indisponivelParaDropdown(m.id)))
+              .sort((a, b) => a.funcao.localeCompare(b.funcao, 'pt-BR') || a.nome.localeCompare(b.nome, 'pt-BR'))
+            : [];
+          const opcoesDeFora = militaresDeFora.length
+            ? `<optgroup label="De outra escala">${militaresDeFora.map(m => {
+                const avisos = classificarCandidatoTrocaManual(dia, col.chave, m.id).violacoes || [];
+                return `<option value="${escaparHTML(m.id)}">${escaparHTML(m.nome)} (${escaparHTML(m.saram)}) - ${escaparHTML(m.funcao)}${avisos.length ? escaparHTML(` ⚠ ${avisos.join('; ')}`) : ''}</option>`;
+              }).join('')}</optgroup>`
+            : '';
           const textoBotaoJustificativa = militarEscalado
-            ? `${escaparHTML(militarEscalado.nome)} (${escaparHTML(militarEscalado.saram)})`
+            ? `${escaparHTML(militarEscalado.nome)} (${escaparHTML(militarEscalado.saram)})${coberturaCelula ? `<span class="block text-[10px]">Veio de ${escaparHTML(coberturaCelula.funcaoOrigem)}</span>` : ''}`
             : '-- Sem Militar --';
           const textoMilitar = militarEscalado
             ? `<span class="pdf-militar"><span class="pdf-militar-nome">${escaparHTML(militarEscalado.nome)}</span><span class="pdf-militar-saram">SARAM: ${escaparHTML(militarEscalado.saram)}</span></span>`
             : '<span class="pdf-militar">-- Sem Militar --</span>';
 
           htmlCorpo += `
-            <td class="celula-escala border p-1 ${corFundoCelula ? '' : (ehSubstituicao ? 'bg-yellow-200 font-bold' : '')}"${estiloFundoCelula}>
+            <td class="celula-escala ${coberturaCelula ? 'celula-cobertura' : ''} border p-1 ${corFundoCelula ? '' : (ehSubstituicao ? 'bg-yellow-200 font-bold' : '')}"${estiloFundoCelula}>
               <div class="flex items-start gap-1">
                 <button type="button" title="Clique para ver a justificativa" data-dia="${dia}" data-coluna-chave="${escaparHTML(encodeURIComponent(col.chave))}" onclick="mostrarJustificativa(Number(this.dataset.dia), this.dataset.colunaChave)" class="botao-justificativa min-w-0 flex-1 text-left text-xs p-1 rounded hover:bg-yellow-100 ${ehSubstituicao ? 'font-bold' : 'font-medium'}">${textoBotaoJustificativa}</button>
                 <select
@@ -10895,6 +11114,7 @@ const opcoes = militaresOrdenadosTroca
       : `<option value="" selected>-- Sem Militar --</option>`
   }
   ${opcoes}
+  ${opcoesDeFora}
 </select>
               </div>
               <span class="hidden">${textoMilitar}</span>
@@ -11078,7 +11298,8 @@ const opcoes = militaresOrdenadosTroca
       verificarVermelhoConsecutivo = true,
       regrasOverride = null,
       sequenciaVermelhaFuncao = [],
-      classificacaoDiaOverride = null
+      classificacaoDiaOverride = null,
+      permitirCobertura = false
     }) {
       // Um único motor atende geração, recálculo e edição manual. Quando a escala
       // já existe, regrasOverride recebe o snapshot congelado daquela geração.
@@ -11090,7 +11311,7 @@ const opcoes = militaresOrdenadosTroca
         return { elegivel: false, nivel: 'impedido', impedimentos: ['militar inexistente'], alertas, regras };
       }
 
-      if (militar.funcao !== funcao) impedimentos.push('militar pertence a outra função');
+      if (militar.funcao !== funcao && !permitirCobertura) impedimentos.push('militar pertence a outra função');
 
       const dataStr = `${data.getFullYear()}-${String(data.getMonth() + 1).padStart(2, '0')}-${String(data.getDate()).padStart(2, '0')}`;
       const diaSemana = data.getDay();
@@ -11487,8 +11708,11 @@ const opcoes = militaresOrdenadosTroca
         && (tipoUsadoNoDia === 'semanaFimSemana' || usarDiferenciadaTemporaria)
         && !regrasFuncaoManual.vermelho?.permitirConsecutivos;
 
-      if (militar.funcao !== funcao) {
-        violacoes.push('militar pertence a outra função');
+      // De outra escala, só entra quem está habilitado no cadastro (ou já está nesta vaga).
+      const coberturaPermitida = militarPodeCobrir(militar, funcao)
+        || obterCobertura(estado.escala, dia, chaveColuna)?.militarId === militarId;
+      if (!coberturaPermitida) {
+        violacoes.push('militar pertence a outra função e não está habilitado para esta');
       }
 
       if (labIndisponivel(militarId,dataStr)) {
@@ -11610,7 +11834,7 @@ const opcoes = militaresOrdenadosTroca
           const dataHist = new Date(anoHist, mesHist - 1, Number(diaHist));
           if (!escalaTemDiaVermelho(escalaHistorica, dataHist, Number(diaHist))) return;
           Object.entries(vagasHist || {}).forEach(([chaveHist, idHist]) => {
-            if (chaveHist.replace(/ #\d+$/, '') !== funcao || !idHist) return;
+            if (obterFuncaoContagem(escalaHistorica, diaHist, chaveHist) !== (militar.funcao || funcao) || !idHist) return;
             const mesmaVaga = escalaHistorica.mesAno === estado.escala.mesAno
               && Number(diaHist) === Number(dia) && chaveHist === chaveColuna;
             if (mesmaVaga) return;
@@ -11631,7 +11855,8 @@ const opcoes = militaresOrdenadosTroca
         idsJaEscaladosNoDia,
         verificarVermelhoConsecutivo: aplicarRegraVermelha,
         regrasOverride: regrasFuncaoManual,
-        sequenciaVermelhaFuncao
+        sequenciaVermelhaFuncao,
+        permitirCobertura: true
       });
 
       // Mantém textos conhecidos pelo dropdown enquanto a interface
@@ -11697,10 +11922,125 @@ const opcoes = militaresOrdenadosTroca
 
     let resolverJustificativaAlteracaoManual = null;
 
-    function solicitarJustificativaAlteracaoManual(tipoInicial = 'troca') {
+    // ---------- Militar de outra escala: só cobre ou troca de serviço ----------
+    let resolverOperacaoCobertura = null;
+
+    function escolherOperacaoCobertura(dia, chaveColuna, militar, anteriorId) {
+      const escala = estado.escala;
+      const [ano, mes] = escala.mesAno.split('-').map(Number);
+      const funcaoVaga = obterFuncaoDaChave(chaveColuna);
+      const anterior = estado.militares.find(m => m.id === anteriorId);
+      const dataBR = d => `${String(d).padStart(2, '0')}/${String(mes).padStart(2, '0')}/${ano}`;
+      const servicos = Object.entries(escala.dados).flatMap(([d, vagas]) => Object.entries(vagas || {})
+        .filter(([chave, id]) => id === militar.id && obterFuncaoDaChave(chave) === militar.funcao)
+        .map(([chave]) => ({ dia: Number(d), chave }))).sort((a, b) => a.dia - b.dia);
+      const ocupanteDeFora = Boolean(anterior && anterior.funcao !== funcaoVaga);
+      const podeTrocar = anterior && !ocupanteDeFora && militarPodeCobrir(anterior, militar.funcao);
+      const opcao = (valor, texto, marcado = '') => `<label class="flex items-start gap-2 rounded border p-3"><input type="radio" name="operacaoCobertura" value="${escaparHTML(valor)}" class="mt-1" ${marcado}><span>${escaparHTML(texto)}</span></label>`;
+      document.getElementById('descricaoOperacaoCobertura').textContent =
+        `${militar.nome}, de ${militar.funcao}, vai tirar o serviço de ${funcaoVaga} em ${dataBR(dia)}${anterior ? ` no lugar de ${anterior.nome}` : ''}. O quadrinho dele conta em ${militar.funcao}.`;
+      document.getElementById('opcoesOperacaoCobertura').innerHTML =
+        opcao('puxado', 'Foi puxado: só cobre este dia.', 'checked')
+        + (podeTrocar ? servicos.map(item => opcao(`${item.dia}|${item.chave}`, `Troca: ${anterior.nome} tira o serviço de ${militar.nome} (${militar.funcao}) em ${dataBR(item.dia)}.`)).join('') : '');
+      document.getElementById('notaOperacaoCobertura').textContent = !anterior ? ''
+        : ocupanteDeFora ? 'Esta vaga já está com alguém de outra escala, então não dá para fazer troca aqui.'
+        : !podeTrocar ? `Para trocar, ${anterior.nome} precisa estar habilitado em ${militar.funcao}: Militares > Também cobre.`
+        : !servicos.length ? `${militar.nome} não tem serviço em ${militar.funcao} neste mês para trocar.` : '';
+      const modal = document.getElementById('modalOperacaoCobertura');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+      return new Promise(resolve => { resolverOperacaoCobertura = resolve; });
+    }
+
+    function concluirOperacaoCobertura(evento) {
+      evento?.preventDefault();
+      const valor = document.querySelector('input[name="operacaoCobertura"]:checked')?.value || '';
+      const modal = document.getElementById('modalOperacaoCobertura');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+      const resolver = resolverOperacaoCobertura;
+      resolverOperacaoCobertura = null;
+      if (!evento || !valor) return resolver?.(null);
+      const corte = valor.indexOf('|');
+      resolver?.(corte < 0 ? { par: null } : { par: { dia: Number(valor.slice(0, corte)), chave: valor.slice(corte + 1) } });
+    }
+
+    // Confere os dois lados da troca como se ela já estivesse feita, sem gravar nada.
+    function classificarComPar(dia, chave, militarId, anteriorId, par) {
+      if (!par) return classificarCandidatoTrocaManual(dia, chave, militarId);
+      const dados = estado.escala.dados, antes = dados[dia][chave], antesPar = dados[par.dia][par.chave];
+      try {
+        dados[dia][chave] = militarId;
+        dados[par.dia][par.chave] = anteriorId;
+        const lados = [[dia, chave, militarId], [par.dia, par.chave, anteriorId]].map(([d, c, id]) => {
+          const r = classificarCandidatoTrocaManual(d, c, id), nome = estado.militares.find(m => m.id === id)?.nome || '';
+          return { ...r, violacoes: r.violacoes.map(v => `${nome} (dia ${d}): ${v}`) };
+        });
+        return {
+          violacoes: lados.flatMap(l => l.violacoes),
+          impeditivoAbsoluto: lados.some(l => l.impeditivoAbsoluto),
+          violacaoFolga: lados.some(l => l.violacaoFolga)
+        };
+      } finally {
+        dados[dia][chave] = antes;
+        dados[par.dia][par.chave] = antesPar;
+      }
+    }
+
+    // Registra (ou desfaz) a cobertura ANTES de a vaga mudar, guardando como ela estava.
+    function registrarCobertura(dia, chave, novoId, par = null) {
+      const escala = estado.escala, novo = estado.militares.find(m => m.id === novoId), atual = obterCobertura(escala, dia, chave);
+      if (!novo || novo.funcao === obterFuncaoDaChave(chave)) {
+        if (escala.coberturas?.[dia]) delete escala.coberturas[dia][chave];
+        return;
+      }
+      const marcas = {};
+      [['alteracao', 'alteracoesManuais'], ['adiantamento', 'adiantamentosAutomaticos'], ['substituicao', 'substituicoes']].forEach(([marca, campo]) => {
+        const valor = escala[campo]?.[dia]?.[chave];
+        if (valor !== undefined) marcas[marca] = structuredClone(valor);
+      });
+      escala.coberturas ||= {};
+      escala.coberturas[dia] ||= {};
+      escala.coberturas[dia][chave] = {
+        militarId: novoId,
+        funcaoOrigem: novo.funcao,
+        substituido: atual ? atual.substituido : (escala.dados[dia]?.[chave] || ''),
+        marcas: atual ? atual.marcas : marcas,
+        ...(par ? { par: { dia: par.dia, chave: par.chave } } : {})
+      };
+    }
+
+    // Segunda metade da troca entre escalas.
+    function aplicarParCobertura(par, militarId, origem, justificativa) {
+      const escala = estado.escala, saiuId = escala.dados[par.dia][par.chave];
+      const nome = id => { const m = estado.militares.find(item => item.id === id); return m ? `${m.nome} (${m.saram})` : 'Sem militar'; };
+      registrarCobertura(par.dia, par.chave, militarId, origem);
+      escala.dados[par.dia][par.chave] = militarId;
+      ['adiantamentosAutomaticos', 'substituicoes'].forEach(campo => { if (escala[campo]?.[par.dia]) delete escala[campo][par.dia][par.chave]; });
+      escala.alteracoesManuais ||= {};
+      escala.alteracoesManuais[par.dia] ||= {};
+      escala.alteracoesManuais[par.dia][par.chave] = { tipo: 'troca', dataHora: new Date().toISOString() };
+      escala.justificativas ||= {};
+      escala.justificativas[par.dia] ||= {};
+      const registro = [
+        'ALTERAÇÃO MANUAL:',
+        `Data e hora da alteração: ${new Date().toLocaleString('pt-BR')}.`,
+        'Tipo de alteração: Militar trocou o serviço.',
+        `Militar original/substituído: ${nome(saiuId)}.`,
+        `Militar inserido/substituto: ${nome(militarId)}.`,
+        `Troca entre escalas: ${nome(saiuId)} assumiu ${origem.chave} no dia ${origem.dia}.`,
+        `Justificativa informada: ${justificativa.motivo}.`,
+        `Responsável pela alteração: ${justificativa.responsavelNome} (SARAM: ${justificativa.responsavelSaram}).`
+      ].join('\n');
+      const anterior = escala.justificativas[par.dia][par.chave];
+      escala.justificativas[par.dia][par.chave] = anterior ? `${anterior}\n\n${registro}` : registro;
+    }
+
+    function solicitarJustificativaAlteracaoManual(tipoInicial = 'troca', tipoFixo = false) {
       return new Promise(resolve => {
         resolverJustificativaAlteracaoManual = resolve;
         document.getElementById('tipoAlteracaoManual').value = tipoInicial;
+        document.getElementById('tipoAlteracaoManual').disabled = tipoFixo;
         document.getElementById('motivoAlteracaoManual').value = '';
         preencherResponsavelComUsuarioLogado('responsavelAlteracaoManual', 'saramResponsavelAlteracaoManual');
         const modal = document.getElementById('modalAlteracaoManual');
@@ -11827,13 +12167,29 @@ const opcoes = militaresOrdenadosTroca
       if (estado.escala.dados && estado.escala.dados[dia]) {
         const militarIdAnterior = estado.escala.dados[dia][chaveColuna] || '';
         if (militarIdAnterior === militarId) return;
+        const militarNovo = estado.militares.find(m => m.id === militarId);
+        const vemDeOutraEscala = Boolean(militarNovo && militarNovo.funcao !== obterFuncaoDaChave(chaveColuna));
+        const parAntigo = obterCobertura(estado.escala, dia, chaveColuna)?.par;
+        if (parAntigo && !confirm(`Esta vaga faz parte de uma troca entre escalas.\n\nA outra metade (${parAntigo.chave}, dia ${parAntigo.dia}) não será desfeita sozinha. Ajuste-a também, se for o caso.\n\nContinuar?`)) {
+          renderizarTabelaEscala();
+          return;
+        }
+        let parCobertura = null;
+        if (vemDeOutraEscala) {
+          const operacao = await escolherOperacaoCobertura(dia, chaveColuna, militarNovo, militarIdAnterior);
+          if (!operacao) {
+            renderizarTabelaEscala();
+            return;
+          }
+          parCobertura = operacao.par;
+        }
 
         const funcaoEdicao = obterFuncaoDaChave(chaveColuna);
         const mesesDependentesFuturos = obterMesesFuturosComAtribuicaoFuncao(estado.escala.mesAno, funcaoEdicao);
 
         // A classificação abaixo agora consulta também as escalas futuras.
         // Nenhuma escala posterior será excluída ou marcada para regeneração.
-        const classificacaoTroca = classificarCandidatoTrocaManual(dia, chaveColuna, militarId);
+        const classificacaoTroca = classificarComPar(dia, chaveColuna, militarId, militarIdAnterior, parCobertura);
         const violacoes = classificacaoTroca.violacoes;
 
         const permitirIndisponivelExcepcional = document.getElementById('exibirIndisponiveisCandidatosEscala')?.checked === true;
@@ -11886,15 +12242,20 @@ const opcoes = militaresOrdenadosTroca
           }
         }
 
-        const preenchimentoInicialManual = funcaoEmElaboracaoManual(funcaoEdicao) && !militarIdAnterior;
+        // Militar de outra escala sempre exige a justificativa do escalante.
+        const preenchimentoInicialManual = funcaoEmElaboracaoManual(funcaoEdicao) && !militarIdAnterior && !vemDeOutraEscala;
         // Vaga automática deixada vazia por impedimento: se o escalante
         // autorizar a exceção, registra como preenchimento manual pontual.
         const preenchimentoExcepcionalVagaVazia = !militarIdAnterior
+          && !vemDeOutraEscala
           && !preenchimentoInicialManual
           && (classificacaoTroca.violacaoFolga || podeAutorizarIndisponibilidade);
         const dadosJustificativaManual = preenchimentoInicialManual
           ? { tipo: 'elaboracao_manual', motivo: 'Preenchimento inicial da escala manual.', responsavelNome: usuarioLogado?.nome || '', responsavelSaram: usuarioLogado?.saram || '' }
-          : await solicitarJustificativaAlteracaoManual(preenchimentoExcepcionalVagaVazia ? 'elaboracao_manual' : 'troca');
+          : await solicitarJustificativaAlteracaoManual(
+              vemDeOutraEscala ? (parCobertura ? 'troca' : 'puxado') : (preenchimentoExcepcionalVagaVazia ? 'elaboracao_manual' : 'troca'),
+              vemDeOutraEscala
+            );
         if (!dadosJustificativaManual) {
           renderizarTabelaEscala();
           return;
@@ -11906,6 +12267,8 @@ const opcoes = militaresOrdenadosTroca
         await aguardarRenderizacaoSpinnerAlteracaoManual();
         try {
 
+        registrarCobertura(dia, chaveColuna, militarId, parCobertura);
+        if (parCobertura) aplicarParCobertura(parCobertura, militarIdAnterior, { dia: Number(dia), chave: chaveColuna }, dadosJustificativaManual);
         estado.escala.dados[dia][chaveColuna] = militarId;
         // V15 — o fato automático pertencia à célula original. Ao substituí-la
         // manualmente, ele deixa de ser válido e não pode contaminar recálculos futuros.
@@ -11943,6 +12306,8 @@ const opcoes = militaresOrdenadosTroca
           `Tipo de alteração: ${rotulosTipoAlteracao[dadosJustificativaManual.tipo] || dadosJustificativaManual.tipo}.`,
           `Militar original/substituído: ${nomeAnterior}.`,
           `${preenchimentoExcepcionalVagaVazia ? 'Militar designado manualmente para vaga que permaneceu vazia' : 'Militar inserido/substituto'}: ${nomeNovo}.`,
+          ...(vemDeOutraEscala ? [`Veio da escala de ${militarNovo.funcao}. O quadrinho conta em ${militarNovo.funcao}.`] : []),
+          ...(parCobertura ? [`Troca entre escalas: ${nomeAnterior} assumiu ${parCobertura.chave} no dia ${parCobertura.dia}.`] : []),
           `Justificativa informada: ${dadosJustificativaManual.motivo}.`,
           `Responsável pela alteração: ${dadosJustificativaManual.responsavelNome} (SARAM: ${dadosJustificativaManual.responsavelSaram}).`,
           classificacaoTroca.violacaoFolga
@@ -11957,20 +12322,22 @@ const opcoes = militaresOrdenadosTroca
         estado.escala.justificativas[dia][chaveColuna] = justificativaAnterior
           ? `${justificativaAnterior}\n\n${registroManual}`
           : registroManual;
+        const funcoesDaEdicao = [funcaoEdicao, ...(parCobertura ? [obterFuncaoDaChave(parCobertura.chave)] : [])];
         const compensacoesAnterioresDaEscala = structuredClone(estado.escala.compensacoesRotacao || {});
         const rastreioAnteriorDaEscala = structuredClone(estado.escala.rastreioCompensacoesRotacao || []);
         const compensacoesRecalculadas = recalcularCompensacoesRotacaoDaEscala(estado.escala);
         // A troca manual altera somente a rotação desta função. Mantém o estado
         // de compensação e o rastreio das demais funções exatamente como estavam.
         Object.entries(compensacoesAnterioresDaEscala).forEach(([chave, valor]) => {
-          if (!chaveRotacaoPertenceFuncao(chave, funcaoEdicao)) compensacoesRecalculadas[chave] = valor;
+          if (!funcoesDaEdicao.some(funcao => chaveRotacaoPertenceFuncao(chave, funcao))) compensacoesRecalculadas[chave] = valor;
         });
         estado.escala.compensacoesRotacao = compensacoesRecalculadas;
         estado.escala.rastreioCompensacoesRotacao = [
-          ...(estado.escala.rastreioCompensacoesRotacao || []).filter(item => item?.funcao === funcaoEdicao),
-          ...rastreioAnteriorDaEscala.filter(item => item?.funcao !== funcaoEdicao)
+          ...(estado.escala.rastreioCompensacoesRotacao || []).filter(item => funcoesDaEdicao.includes(item?.funcao)),
+          ...rastreioAnteriorDaEscala.filter(item => !funcoesDaEdicao.includes(item?.funcao))
         ];
         atualizarJustificativasCompensacaoAposRecalculo(estado.escala, dia, chaveColuna);
+        if (parCobertura) atualizarJustificativasCompensacaoAposRecalculo(estado.escala, parCobertura.dia, parCobertura.chave);
         estado.escala.compensacoesRecalculadasEm = new Date().toISOString();
         // As escalas futuras permanecem intactas. A verificação cruzada acima
         // já considerou os serviços existentes e as regras congeladas de cada mês.
@@ -12109,7 +12476,7 @@ const opcoes = militaresOrdenadosTroca
         const cor = obterCorDiaEscala(escala, data, Number(dia));
 
         Object.entries(vagas).forEach(([chave, militarId]) => {
-          if (filtroFuncao && obterFuncaoDaChave(chave) !== filtroFuncao) return;
+          if (filtroFuncao && obterFuncaoContagem(escala, dia, chave) !== filtroFuncao) return;
           if (!militarId || !contagem[militarId]) return;
           garantirCorNaContagem(contagem[militarId], cor).quadrinhos++;
         });
@@ -12132,7 +12499,7 @@ const opcoes = militaresOrdenadosTroca
         const data = new Date(ano, mes - 1, Number(dia));
         const cor = obterCorDiaEscala(escala, data, Number(dia));
         Object.entries(vagas).forEach(([chave, militarId]) => {
-          if (filtroFuncao && obterFuncaoDaChave(chave) !== filtroFuncao) return;
+          if (filtroFuncao && obterFuncaoContagem(escala, dia, chave) !== filtroFuncao) return;
           if (!militarId || !contagem[militarId]) return;
           contagem[militarId][cor] = (contagem[militarId][cor] || 0) + 1;
         });
@@ -12153,7 +12520,7 @@ const opcoes = militaresOrdenadosTroca
         const cor = obterCorDiaEscala(escala, data, Number(dia));
         Object.entries(vagas).forEach(([chave, militarId]) => {
           if (!militarId || !contagem[militarId]) return;
-          const funcao = obterFuncaoDaChave(chave);
+          const funcao = obterFuncaoContagem(escala, dia, chave);
           if (!contagem[militarId][funcao]) contagem[militarId][funcao] = { preto: 0, vermelho: 0 };
           contagem[militarId][funcao][cor] = (contagem[militarId][funcao][cor] || 0) + 1;
         });
@@ -12500,7 +12867,7 @@ const opcoes = militaresOrdenadosTroca
           Object.keys(vagas || {}).forEach(chave => {
             if (chave.replace(/ #\d+$/, '') === funcao) vagas[chave] = '';
           });
-          ['justificativas', 'alteracoesManuais', 'substituicoes', 'adiantamentosAutomaticos', 'dadosAutomaticos', 'estadoRotacaoAutomatico',
+          ['justificativas', 'alteracoesManuais', 'coberturas', 'substituicoes', 'adiantamentosAutomaticos', 'dadosAutomaticos', 'estadoRotacaoAutomatico',
             'tiposUsadosPorDia', 'ordemTrocaManual', 'lastrosIndisponibilidade'].forEach(campo => {
             const registroDia = escala[campo]?.[dia];
             if (!registroDia || typeof registroDia !== 'object') return;

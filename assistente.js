@@ -2,7 +2,8 @@
 // Usa do app: tokenSessao, estado, podeEditarSistema, abrirSubpaginaCCI, obterRegrasEfetivasFuncao. Não grava nada.
 (() => {
   'use strict';
-  const URL_IA = API_BASE + '/assistente';
+  const URL_PUBLICADA = 'https://sesci-assistente.ccibaco.workers.dev';
+  const URL_IA = location.hostname === 'localhost' && location.port === '8100' ? 'http://localhost:8787' : URL_PUBLICADA;
   const norm = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const el = (tag, attrs = {}, texto = '') => { const e = document.createElement(tag); Object.assign(e, attrs); if (texto) e.textContent = texto; return e; };
 
@@ -397,7 +398,7 @@ button:focus-visible{outline:3px solid #f59e0b;outline-offset:2px}
       const cor = comEscala(mes, x => obterCorDiaEscala(x, new Date(ano, me - 1, dia), dia));
       // Conta só serviços tirados antes do dia, na mesma cor e função.
       const antes = x => obterEscalasHistoricas().filter(s => s.mesAno <= mes).reduce((n, s0) => { const s = s0.mesAno === mes ? e : s0, [a, b] = s.mesAno.split('-').map(Number);
-        return n + Object.entries(s.dados).filter(([d]) => s.mesAno < mes || Number(d) < dia).reduce((k, [d, v]) => k + (Object.entries(v || {}).some(([ch, i]) => mesmo(i, x) && obterFuncaoDaChave(ch) === m.funcao) && obterCorDiaEscala(s, new Date(a, b - 1, Number(d)), Number(d)) === cor ? 1 : 0), 0); }, 0);
+        return n + Object.entries(s.dados).filter(([d]) => s.mesAno < mes || Number(d) < dia).reduce((k, [d, v]) => k + (Object.entries(v || {}).some(([ch, i]) => mesmo(i, x) && obterFuncaoContagem(s, d, ch) === m.funcao) && obterCorDiaEscala(s, new Date(a, b - 1, Number(d)), Number(d)) === cor ? 1 : 0), 0); }, 0);
       cartao(`${m.nome} não está escalado em ${brDia(data)}. ${id ? `Em ${chave} está ${nomeDe(id)}.` : `${chave} está vazia.`}`, [
         ['No registro da geração', noRegistro.length ? noRegistro : ['O nome dele não aparece entre os que estavam na vez.']],
         ['Com a escala como está hoje, ele teria', agora],
